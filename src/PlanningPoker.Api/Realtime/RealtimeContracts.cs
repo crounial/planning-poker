@@ -5,7 +5,7 @@ namespace PlanningPoker.Api.Realtime;
 /// <summary>
 /// Messages the server pushes to browsers connected to <c>/hubs/room</c>. The method names are the SignalR
 /// event names; the TypeScript and .NET clients match them case-insensitively (<c>snapshot</c>,
-/// <c>participantJoined</c>, <c>presenceChanged</c>, <c>voteCast</c>, <c>revealed</c>, <c>roundReset</c>, <c>deckChanged</c>, <c>storiesChanged</c>, <c>timerChanged</c>, <c>timerExpired</c>, <c>roomClosed</c>, <c>facilitatorChanged</c>, <c>accessRevoked</c>).
+/// <c>participantJoined</c>, <c>presenceChanged</c>, <c>voteCast</c>, <c>revealed</c>, <c>roundReset</c>, <c>deckChanged</c>, <c>gitHubRepositoryChanged</c>, <c>storiesChanged</c>, <c>timerChanged</c>, <c>timerExpired</c>, <c>roomClosed</c>, <c>facilitatorChanged</c>, <c>accessRevoked</c>).
 /// </summary>
 public interface IRoomClient
 {
@@ -29,6 +29,9 @@ public interface IRoomClient
 
     /// <summary>The facilitator changed the room's card deck.</summary>
     Task DeckChanged(DeckChangedEvent change);
+
+    /// <summary>The facilitator set or cleared the room's default GitHub repository (what <c>#123</c> means).</summary>
+    Task GitHubRepositoryChanged(GitHubRepositoryChangedEvent change);
 
     /// <summary>The backlog or the current story changed (add, edit, reorder, skip, or select).</summary>
     Task StoriesChanged(StoriesChangedEvent change);

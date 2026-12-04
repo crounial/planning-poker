@@ -32,6 +32,8 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
         "RoomCreatedAt",
         "RoomClosedAt",
         "StoryTitle",
+        "StoryKey",
+        "StoryUrl",
         "StoryDescription",
         "StoryStatus",
         "SortOrder",
@@ -146,7 +148,9 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
                 story.FinalEstimate,
                 story.CreatedAt,
                 story.EstimatedAt,
-                rounds));
+                rounds,
+                story.ExternalKey,
+                story.ExternalUrl));
         }
 
         return new RoomHistory(
@@ -243,6 +247,8 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
             FormatTime(room.CreatedAt),
             FormatTime(room.ClosedAt),
             story.Title,
+            story.ExternalKey,
+            story.ExternalUrl,
             story.Description,
             story.Status.ToString(),
             story.SortOrder.ToString(CultureInfo.InvariantCulture),

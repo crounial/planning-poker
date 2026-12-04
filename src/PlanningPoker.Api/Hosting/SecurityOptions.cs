@@ -75,7 +75,8 @@ internal sealed class RateLimitSettings
 
     /// <summary>
     /// GitHub issue fetches (adding a story from a link, Refresh, and the automatic refresh on select) one person may
-    /// trigger per minute. They share the installation's rate limit with everybody else in the organization.
+    /// trigger per minute. They share the installation's rate limit with everybody else in the organization. A bulk
+    /// paste of 50 links is 50 fetches, so the default leaves room for that plus a few refreshes.
     /// </summary>
-    public int GitHubFetchesPerUserPerMinute { get; set; } = 30;
+    public int GitHubFetchesPerUserPerMinute { get; set; } = 60;
 }

@@ -48,7 +48,7 @@ public sealed class GitHubIssueLinkParserTests
         { "", "Empty" },
         { "   \t ", "Empty" },
 
-        // Needs the room's default repository (a later chunk).
+        // Needs the room's default repository (when it has none).
         { "12", "NeedsRepository" },
         { "#12", "NeedsRepository" },
 
@@ -134,5 +134,75 @@ public sealed class GitHubIssueLinkParserTests
     {
         Assert.Equal("Only github.com issue links are supported.", GitHubIssueLinkParser.Parse("https://evil.example/a/b/issues/1", Org).Message(Org));
         Assert.Equal("Only issues in fake-org can be added.", GitHubIssueLinkParser.Parse("other/app#1", Org).Message(Org));
+    }
+
+    [Theory]
+    [InlineData("#12", 12)]
+    [InlineData("12", 12)]
+    [InlineData("  #7 ", 7)]
+    public void A_bare_number_means_the_rooms_default_repository(string input, int number)
+    {
+        var link = GitHubIssueLinkParser.Parse(input, Org, "fake-org/app");
+
+        Assert.True(link.IsValid);
+        Assert.Equal($"fake-org/app#{number}", link.Key);
+    }
+
+    [Theory]
+    [InlineData("#0")]
+    [InlineData("#99999999999")]
+    public void A_bare_number_still_has_to_be_a_real_issue_number(string input)
+    {
+        var link = GitHubIssueLinkParser.Parse(input, Org, "fake-org/app");
+
+        Assert.Equal(nameof(LinkProblem.NotAnIssueLink), link.Problem.ToString());
+    }
+
+    [Fact]
+    public void A_full_link_ignores_the_default_repository()
+    {
+        var link = GitHubIssueLinkParser.Parse("https://github.com/fake-org/other/issues/3", Org, "fake-org/app");
+
+        Assert.Equal("fake-org/other#3", link.Key);
+    }
+
+    [Theory]
+    [InlineData("app", "fake-org/app")]
+    [InlineData("fake-org/app", "fake-org/app")]
+    [InlineData("FAKE-ORG/App", "FAKE-ORG/App")]
+    [InlineData("  fake-org/app/  ", "fake-org/app")]
+    [InlineData("github.com/fake-org/app", "fake-org/app")]
+    [InlineData("https://github.com/fake-org/app", "fake-org/app")]
+    [InlineData("http://www.github.com/fake-org/app/", "fake-org/app")]
+    [InlineData("app.js", "fake-org/app.js")]
+    public void A_repository_can_be_written_as_a_name_a_slug_or_a_link(string input, string expected)
+    {
+        var (repository, message) = GitHubIssueLinkParser.ParseRepository(input, Org);
+
+        Assert.Equal(expected, repository);
+        Assert.Null(message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("a b")]
+    [InlineData("..")]
+    [InlineData("fake-org/..")]
+    [InlineData("a/b/c")]
+    [InlineData("-bad/app")]
+    [InlineData("fake-org/app/issues")]
+    [InlineData("https://github.com/fake-org/app/issues/1")]
+    [InlineData("other-org/app")]
+    [InlineData("https://github.com/other-org/app")]
+    [InlineData("https://gitlab.com/fake-org/app")]
+    [InlineData("https://github.com.evil.example/fake-org/app")]
+    [InlineData("https://user@github.com/fake-org/app")]
+    public void Anything_that_is_not_a_repository_of_the_organization_is_refused_with_a_reason(string? input)
+    {
+        var (repository, message) = GitHubIssueLinkParser.ParseRepository(input, Org);
+
+        Assert.Null(repository);
+        Assert.NotEmpty(message!);
     }
 }

@@ -31,6 +31,8 @@ internal sealed class RoomConfiguration : IEntityTypeConfiguration<Room>
 
         builder.Property(r => r.Name).HasMaxLength(100).IsRequired();
         builder.Property(r => r.PassphraseHash).HasMaxLength(256);
+        // owner/repo: an owner is at most 39 characters and a repository at most 100.
+        builder.Property(r => r.DefaultGitHubRepository).HasMaxLength(140);
         builder.Property(r => r.DeckKind).HasConversion<string>().HasMaxLength(16).IsRequired();
 
         // Plain nvarchar(max) holding JSON; the check constraint above keeps it valid.

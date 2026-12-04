@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PlanningPoker.Api.Auth;
@@ -44,6 +45,8 @@ internal enum GitHubStoryStatus
 /// <param name="Position">Where that story is in the room (1 is first).</param>
 /// <param name="RetryAt">When a rate-limited call may be tried again.</param>
 /// <param name="Repository">The owner/repo a not-found answer is about.</param>
+/// <param name="Key">For an added story: <c>owner/repo#123</c>.</param>
+/// <param name="Title">For an added story: its title.</param>
 internal sealed record GitHubStoryOutcome(
     GitHubStoryStatus Status,
     StoriesChangedEvent? Change = null,
@@ -51,7 +54,25 @@ internal sealed record GitHubStoryOutcome(
     Guid? StoryId = null,
     int? Position = null,
     DateTimeOffset? RetryAt = null,
-    string? Repository = null);
+    string? Repository = null,
+    string? Key = null,
+    string? Title = null);
+
+internal enum GitHubDefaultRepositoryStatus
+{
+    Changed,
+    RoomClosed,
+    NotFacilitator,
+    Invalid,
+}
+
+internal sealed record GitHubDefaultRepositoryOutcome(
+    GitHubDefaultRepositoryStatus Status,
+    string? Repository = null,
+    string? Message = null);
+
+/// <summary>The result of adding many links: <see cref="GitHubStoryStatus.Changed"/> means "it ran" (links may still have failed).</summary>
+internal sealed record GitHubBulkOutcome(GitHubStoryStatus Status, BulkAddResponse? Response = null);
 
 /// <summary>
 /// Stories made from GitHub issues and pull requests: add one from a pasted link, and refresh the stored copy. The
@@ -120,7 +141,7 @@ internal sealed class GitHubStoryService(
         }
 
         var organization = github.Value.Organization;
-        var parsed = GitHubIssueLinkParser.Parse(link, organization);
+        var parsed = GitHubIssueLinkParser.Parse(link, organization, room.DefaultGitHubRepository);
         if (!parsed.IsValid)
         {
             return new GitHubStoryOutcome(GitHubStoryStatus.InvalidLink, Message: parsed.Message(organization));
@@ -235,7 +256,216 @@ internal sealed class GitHubStoryService(
         await transaction.CommitAsync(cancellationToken);
         return new GitHubStoryOutcome(
             GitHubStoryStatus.Changed,
-            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken));
+            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken),
+            StoryId: story.Id,
+            Key: story.ExternalKey,
+            Title: story.Title);
+    }
+
+    /// <summary>
+    /// Adds many links, one at a time and in the order given, so the stories land in the order they were pasted. Each
+    /// link gets its own result; partial success is normal. A limit (ours or GitHub's), a missing GitHub setup or an
+    /// outage stops the fetching and marks the links that were not tried, so one request cannot hammer GitHub.
+    /// </summary>
+    /// <param name="room">The room.</param>
+    /// <param name="participant">Who is adding (must be the facilitator).</param>
+    /// <param name="links">The links, in the order they should become stories.</param>
+    /// <param name="cancellationToken">Stops the run; stories already added stay.</param>
+    /// <param name="onAdded">Called after each story lands, so the room's list fills while the request is still running.</param>
+    public async Task<GitHubBulkOutcome> AddManyAsync(
+        Room room,
+        Participant participant,
+        IReadOnlyList<string> links,
+        Func<StoriesChangedEvent, ValueTask> onAdded,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+        ArgumentNullException.ThrowIfNull(links);
+        ArgumentNullException.ThrowIfNull(onAdded);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new GitHubBulkOutcome(GitHubStoryStatus.RoomClosed);
+        }
+
+        if (!RoomPermissions.CanManageStories(participant.Role) || participant.UserId is null)
+        {
+            return new GitHubBulkOutcome(GitHubStoryStatus.NotFacilitator);
+        }
+
+        var organization = github.Value.Organization;
+        var results = new List<BulkLinkResult>(links.Count);
+        var failures = new Dictionary<string, BulkLinkResult>(StringComparer.OrdinalIgnoreCase);
+        StoriesChangedEvent? last = null;
+        var added = 0;
+        BulkLinkResult? stop = null;
+        var unavailable = 0;
+
+        foreach (var input in links)
+        {
+            var parsed = GitHubIssueLinkParser.Parse(input, organization, room.DefaultGitHubRepository);
+            if (!parsed.IsValid)
+            {
+                results.Add(new BulkLinkResult(input, BulkLinkStatus.Invalid, parsed.Message(organization)));
+                continue;
+            }
+
+            if (stop is not null)
+            {
+                results.Add(stop with { Input = input });
+                continue;
+            }
+
+            // The same issue twice in one paste that already failed: say so without asking GitHub again.
+            if (failures.TryGetValue(parsed.Key, out var failed))
+            {
+                results.Add(failed with { Input = input });
+                continue;
+            }
+
+            var outcome = await AddAsync(room, participant, input, cancellationToken);
+            var result = Describe(input, outcome);
+            results.Add(result);
+            switch (outcome.Status)
+            {
+                case GitHubStoryStatus.Changed:
+                    added++;
+                    last = outcome.Change;
+                    unavailable = 0;
+                    await onAdded(outcome.Change!);
+                    break;
+                case GitHubStoryStatus.NotOnGitHub or GitHubStoryStatus.Gone:
+                    failures[parsed.Key] = result;
+                    unavailable = 0;
+                    break;
+                case GitHubStoryStatus.Unavailable:
+                    failures[parsed.Key] = result;
+                    unavailable++;
+                    if (unavailable >= 2)
+                    {
+                        stop = result with { Message = "Not tried: GitHub could not be reached just now. Try again in a moment." };
+                    }
+
+                    break;
+                case GitHubStoryStatus.TooManyFetches:
+                    stop = result;
+                    break;
+                case GitHubStoryStatus.GitHubRateLimited:
+                    stop = result with { Message = "Not tried yet: " + result.Message };
+                    break;
+                case GitHubStoryStatus.Duplicate or GitHubStoryStatus.InvalidLink:
+                    break;
+                default:
+                    // The room closed, the facilitator changed, the room is full or GitHub is not set up: nothing after this can work.
+                    stop = result with { Message = "Not tried: " + result.Message };
+                    break;
+            }
+        }
+
+        return new GitHubBulkOutcome(GitHubStoryStatus.Changed, new BulkAddResponse(results, added, last));
+    }
+
+    private BulkLinkResult Describe(string input, GitHubStoryOutcome outcome)
+    {
+        switch (outcome.Status)
+        {
+            case GitHubStoryStatus.Changed:
+                return new BulkLinkResult(
+                    input, BulkLinkStatus.Added, StoryId: outcome.StoryId, Key: outcome.Key, Title: outcome.Title);
+            case GitHubStoryStatus.Duplicate:
+                return new BulkLinkResult(
+                    input,
+                    BulkLinkStatus.Duplicate,
+                    string.Create(CultureInfo.InvariantCulture, $"Already in this room as story {outcome.Position}."),
+                    outcome.StoryId,
+                    outcome.Position);
+            case GitHubStoryStatus.InvalidLink:
+                return new BulkLinkResult(input, BulkLinkStatus.Invalid, outcome.Message);
+            case GitHubStoryStatus.NotOnGitHub:
+                return new BulkLinkResult(
+                    input,
+                    BulkLinkStatus.NotFound,
+                    $"Not found, or the app is not installed on {outcome.Repository}. Ask an org owner to add the repository to the app's installation.");
+            case GitHubStoryStatus.Gone:
+                return new BulkLinkResult(input, BulkLinkStatus.Gone, "That issue was deleted on GitHub.");
+            case GitHubStoryStatus.TooManyFetches:
+                return new BulkLinkResult(
+                    input,
+                    BulkLinkStatus.RateLimited,
+                    "Not tried yet: that is a lot of GitHub lookups in a minute. Try these again in a moment.",
+                    RetryAfterSeconds: SecondsUntil(outcome.RetryAt));
+            case GitHubStoryStatus.GitHubRateLimited:
+                return new BulkLinkResult(
+                    input,
+                    BulkLinkStatus.RateLimited,
+                    "GitHub's rate limit for this app is used up for now.",
+                    RetryAfterSeconds: SecondsUntil(outcome.RetryAt));
+            case GitHubStoryStatus.StoryLimit:
+                return new BulkLinkResult(
+                    input,
+                    BulkLinkStatus.Error,
+                    string.Create(CultureInfo.InvariantCulture, $"A room holds at most {MaxStoriesPerRoom} stories."));
+            case GitHubStoryStatus.NotConfigured:
+                return new BulkLinkResult(
+                    input,
+                    BulkLinkStatus.Error,
+                    $"This server is not connected to GitHub as an app for {github.Value.Organization}.");
+            case GitHubStoryStatus.Unavailable:
+                return new BulkLinkResult(input, BulkLinkStatus.Error, "Could not reach GitHub just now.");
+            case GitHubStoryStatus.RoomClosed:
+                return new BulkLinkResult(input, BulkLinkStatus.Error, "The room was closed.");
+            case GitHubStoryStatus.NotFacilitator:
+                return new BulkLinkResult(input, BulkLinkStatus.Error, "You are no longer the facilitator.");
+            default:
+                return new BulkLinkResult(input, BulkLinkStatus.Error, "Something went wrong.");
+        }
+    }
+
+    private int? SecondsUntil(DateTimeOffset? at) =>
+        at is { } when ? (int)Math.Clamp(Math.Ceiling((when - clock.GetUtcNow()).TotalSeconds), 1, 3600) : 60;
+
+    /// <summary>The facilitator sets (or clears) the repository that <c>#123</c> means in this room.</summary>
+    public async Task<GitHubDefaultRepositoryOutcome> ChangeDefaultRepositoryAsync(
+        Room room,
+        Participant participant,
+        string? repository,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new GitHubDefaultRepositoryOutcome(GitHubDefaultRepositoryStatus.RoomClosed);
+        }
+
+        if (!RoomPermissions.CanManageStories(participant.Role))
+        {
+            return new GitHubDefaultRepositoryOutcome(GitHubDefaultRepositoryStatus.NotFacilitator);
+        }
+
+        string? canonical = null;
+        if (!string.IsNullOrWhiteSpace(repository))
+        {
+            var (parsed, message) = GitHubIssueLinkParser.ParseRepository(repository, github.Value.Organization);
+            if (parsed is null)
+            {
+                return new GitHubDefaultRepositoryOutcome(GitHubDefaultRepositoryStatus.Invalid, Message: message);
+            }
+
+            canonical = parsed;
+        }
+
+        var tracked = await db.Rooms.SingleAsync(r => r.Id == room.Id, cancellationToken);
+        if (tracked.Status == RoomStatus.Closed)
+        {
+            return new GitHubDefaultRepositoryOutcome(GitHubDefaultRepositoryStatus.RoomClosed);
+        }
+
+        tracked.DefaultGitHubRepository = canonical;
+        await db.SaveChangesAsync(cancellationToken);
+        return new GitHubDefaultRepositoryOutcome(GitHubDefaultRepositoryStatus.Changed, canonical);
     }
 
     /// <summary>Facilitator's Refresh button: always checks GitHub, and always tells the room when it did.</summary>

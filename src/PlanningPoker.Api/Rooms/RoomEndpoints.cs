@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.SignalR;
 using PlanningPoker.Api.Hosting;
 using PlanningPoker.Api.Realtime;
+using PlanningPoker.Api.Rooms.GitHub;
 using PlanningPoker.Domain.Rooms;
 
 namespace PlanningPoker.Api.Rooms;
@@ -55,6 +56,13 @@ internal static class RoomEndpoints
             .WithDescription(
                 "Refused while votes are in, or while a revealed result is showing (those cards have to stay valid). "
                 + "Allowed before the first vote, or after a re-vote and before anyone votes again.");
+
+        group.MapPut("/{code}/github-repository", ChangeGitHubRepositoryAsync)
+            .WithName("ChangeGitHubRepository")
+            .WithSummary("Set or clear the room's default GitHub repository (facilitator only).")
+            .WithDescription(
+                "With a default repository, #123 (or 123) means that repository's issue when adding stories. Send owner/repo, a github.com link to the repository, or just the repository's name (the organization is assumed). "
+                + "Only repositories of the organization are accepted. An empty or missing repository clears it. Everyone in the room is told.");
 
         group.MapPost("/{code}/close", CloseRoomAsync)
             .WithName("CloseRoom")
@@ -293,6 +301,49 @@ internal static class RoomEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             default:
                 throw new InvalidOperationException($"Unhandled deck-change status {outcome.Status}.");
+        }
+    }
+
+    private static async Task<Results<Ok<GitHubRepositoryChangedEvent>, ValidationProblem, ProblemHttpResult>> ChangeGitHubRepositoryAsync(
+        string code,
+        ChangeGitHubRepositoryRequest? request,
+        RoomService rooms,
+        GitHubStoryService gitHubStories,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var outcome = await gitHubStories.ChangeDefaultRepositoryAsync(room, participant, request?.Repository, cancellationToken);
+        switch (outcome.Status)
+        {
+            case GitHubDefaultRepositoryStatus.Changed:
+                var change = new GitHubRepositoryChangedEvent(outcome.Repository);
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).GitHubRepositoryChanged(change);
+                return TypedResults.Ok(change);
+            case GitHubDefaultRepositoryStatus.Invalid:
+                return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["Repository"] = [outcome.Message ?? "That is not a repository."],
+                });
+            case GitHubDefaultRepositoryStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can set the repository",
+                    detail: "Ask the facilitator to set the room's default repository.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case GitHubDefaultRepositoryStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts changes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled repository status {outcome.Status}.");
         }
     }
 

@@ -17,8 +17,11 @@ internal enum LinkProblem
     /// <summary>A github.com issue of an owner that is not the configured organization.</summary>
     WrongOrganization,
 
-    /// <summary><c>#123</c> or <c>123</c>: needs the room's default repository, which does not exist yet.</summary>
+    /// <summary><c>#123</c> or <c>123</c> in a room that has no default repository.</summary>
     NeedsRepository,
+
+    /// <summary>Not a repository name (for the room's default repository).</summary>
+    NotARepository,
 }
 
 /// <summary>What a pasted link means, or why it is refused. <see cref="Owner"/>, <see cref="Repo"/> and <see cref="Number"/> are strictly validated.</summary>
@@ -35,7 +38,8 @@ internal sealed record GitHubIssueLink(LinkProblem Problem, string Owner = "", s
         LinkProblem.Empty => "Paste a link to a GitHub issue or pull request.",
         LinkProblem.OtherHost => "Only github.com issue links are supported.",
         LinkProblem.WrongOrganization => $"Only issues in {organization} can be added.",
-        LinkProblem.NeedsRepository => "Name the repository too: paste the link, or write it as owner/repo#123.",
+        LinkProblem.NeedsRepository => "Name the repository too: paste the link, or write it as owner/repo#123. Or set a default repository for this room and write just #123.",
+        LinkProblem.NotARepository => "That is not a repository. Write it as owner/repo, or just the repository's name.",
         LinkProblem.NotAnIssueLink => "That is not a link to a GitHub issue or pull request. It should look like https://github.com/owner/repo/issues/123.",
         _ => string.Empty,
     };
@@ -67,7 +71,12 @@ internal static partial class GitHubIssueLinkParser
     [GeneratedRegex("^#?[0-9]{1,10}$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex NumberOnlyPattern();
 
-    public static GitHubIssueLink Parse(string? input, string organization)
+    /// <summary>Parses one link, <c>owner/repo#123</c>, or (with a default repository) <c>#123</c> or <c>123</c>.</summary>
+    /// <param name="input">What was pasted.</param>
+    /// <param name="organization">The only owner that is accepted.</param>
+    /// <param name="defaultRepository">The room's default <c>owner/repo</c>, if it has one.</param>
+    /// <returns>The issue, or why it is refused.</returns>
+    public static GitHubIssueLink Parse(string? input, string organization, string? defaultRepository = null)
     {
         var text = (input ?? string.Empty).Trim();
         if (text.Length == 0)
@@ -83,6 +92,11 @@ internal static partial class GitHubIssueLinkParser
 
         if (NumberOnlyPattern().IsMatch(text))
         {
+            if (defaultRepository is not null && SplitRepository(defaultRepository) is var (owner, repo))
+            {
+                return Build(owner, repo, text.TrimStart('#'), organization);
+            }
+
             return new GitHubIssueLink(LinkProblem.NeedsRepository);
         }
 
@@ -93,6 +107,76 @@ internal static partial class GitHubIssueLinkParser
         }
 
         return ParseUrl(text, organization);
+    }
+
+    /// <summary>
+    /// What a person typed as a room's default repository: <c>repo</c> (in the organization), <c>owner/repo</c>, or a
+    /// github.com link to the repository. Returns the canonical <c>owner/repo</c>, or the problem.
+    /// </summary>
+    public static (string? Repository, string? Message) ParseRepository(string? input, string organization)
+    {
+        var text = (input ?? string.Empty).Trim().TrimEnd('/');
+        if (text.Length == 0 || text.Length > MaxInputLength || text.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            return (null, new GitHubIssueLink(LinkProblem.NotARepository).Message(organization));
+        }
+
+        string owner;
+        string repo;
+        if (text.Contains("://", StringComparison.Ordinal)
+            || text.StartsWith("github.com/", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("www.github.com/", StringComparison.OrdinalIgnoreCase))
+        {
+            var candidate = text.Contains("://", StringComparison.Ordinal) ? text : "https://" + text;
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
+                || !(uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+                    || uri.Host.Equals("www.github.com", StringComparison.OrdinalIgnoreCase))
+                || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
+                || !string.IsNullOrEmpty(uri.UserInfo)
+                || !uri.IsDefaultPort)
+            {
+                return (null, new GitHubIssueLink(LinkProblem.OtherHost).Message(organization));
+            }
+
+            var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length != 2)
+            {
+                return (null, new GitHubIssueLink(LinkProblem.NotARepository).Message(organization));
+            }
+
+            (owner, repo) = (segments[0], segments[1]);
+        }
+        else if (text.Contains('/', StringComparison.Ordinal))
+        {
+            var parts = text.Split('/');
+            if (parts.Length != 2)
+            {
+                return (null, new GitHubIssueLink(LinkProblem.NotARepository).Message(organization));
+            }
+
+            (owner, repo) = (parts[0], parts[1]);
+        }
+        else
+        {
+            (owner, repo) = (organization, text);
+        }
+
+        if (!OwnerPattern().IsMatch(owner) || !RepoPattern().IsMatch(repo) || repo is "." or "..")
+        {
+            return (null, new GitHubIssueLink(LinkProblem.NotARepository).Message(organization));
+        }
+
+        return owner.Equals(organization, StringComparison.OrdinalIgnoreCase)
+            ? (owner + "/" + repo, null)
+            : (null, new GitHubIssueLink(LinkProblem.WrongOrganization).Message(organization));
+    }
+
+    private static (string Owner, string Repo)? SplitRepository(string repository)
+    {
+        var parts = repository.Split('/');
+        return parts.Length == 2 && OwnerPattern().IsMatch(parts[0]) && RepoPattern().IsMatch(parts[1])
+            ? (parts[0], parts[1])
+            : null;
     }
 
     private static GitHubIssueLink ParseUrl(string text, string organization)

@@ -136,6 +136,10 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
+                    b.Property<string>("DefaultGitHubRepository")
+                        .HasMaxLength(140)
+                        .HasColumnType("nvarchar(140)");
+
                     b.Property<Guid?>("FacilitatorParticipantId")
                         .HasColumnType("uniqueidentifier");
 

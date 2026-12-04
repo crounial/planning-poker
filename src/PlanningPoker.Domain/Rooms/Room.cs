@@ -43,6 +43,12 @@ public class Room
     /// <summary>Seconds left when the countdown is paused.</summary>
     public int? TimerRemainingSeconds { get; set; }
 
+    /// <summary>
+    /// The GitHub repository (<c>owner/repo</c>) that <c>#123</c> means when a facilitator adds stories. Null when none
+    /// is set. The owner is always the configured organization.
+    /// </summary>
+    public string? DefaultGitHubRepository { get; set; }
+
     public RoomStatus Status { get; set; } = RoomStatus.Open;
 
     public DateTimeOffset CreatedAt { get; set; }

@@ -89,6 +89,7 @@ public sealed record RoomSnapshot(
 /// <param name="CreatedAt"></param>
 /// <param name="ClosedAt"></param>
 /// <param name="Cards">The labels of the cards in this room's deck, in display order.</param>
+/// <param name="DefaultGitHubRepository">The <c>owner/repo</c> that <c>#123</c> means when adding GitHub stories, or null.</param>
 public sealed record RoomInfo(
     string Code,
     string Name,
@@ -99,7 +100,8 @@ public sealed record RoomInfo(
     bool HasPassphrase,
     DateTimeOffset CreatedAt,
     DateTimeOffset? ClosedAt,
-    IReadOnlyList<string> Cards);
+    IReadOnlyList<string> Cards,
+    string? DefaultGitHubRepository = null);
 
 /// <param name="ParticipantId"></param>
 /// <param name="DisplayName"></param>
@@ -191,9 +193,66 @@ public sealed record StoryPage(
     int Limit,
     StoryCounts Counts);
 
-/// <summary>Body of <c>POST /api/rooms/{code}/stories/github</c>.</summary>
-/// <param name="Link">A GitHub issue or pull request link, or <c>owner/repo#123</c>.</param>
-public sealed record AddGitHubStoryRequest(string? Link);
+/// <summary>Body of <c>POST /api/rooms/{code}/stories/github</c>: one <c>link</c>, or up to 50 <c>links</c>, not both.</summary>
+/// <param name="Link">A GitHub issue or pull request link, or <c>owner/repo#123</c> (or <c>#123</c> when the room has a default repository).</param>
+/// <param name="Links">Bulk add: up to 50 of those, added one at a time in this order.</param>
+public sealed record AddGitHubStoryRequest(string? Link, IReadOnlyList<string>? Links = null);
+
+/// <summary>How one link of a bulk add ended.</summary>
+public enum BulkLinkStatus
+{
+    /// <summary>The story was created.</summary>
+    Added,
+
+    /// <summary>That issue is already a story of this room (or appeared earlier in the same paste).</summary>
+    Duplicate,
+
+    /// <summary>Not a usable link (or not in the organization). Fix it before trying again.</summary>
+    Invalid,
+
+    /// <summary>GitHub does not know it, or the app is not installed on that repository.</summary>
+    NotFound,
+
+    /// <summary>The issue was deleted on GitHub.</summary>
+    Gone,
+
+    /// <summary>Our per-person limit or GitHub's own limit stopped this one (and the ones after it). Try again later.</summary>
+    RateLimited,
+
+    /// <summary>GitHub could not be reached, or the room could not take it. May work if tried again.</summary>
+    Error,
+}
+
+/// <param name="Input">The link as it was sent.</param>
+/// <param name="Status">How it ended.</param>
+/// <param name="Message">Plain words for anything but Added.</param>
+/// <param name="StoryId">The new story (Added) or the story it already is (Duplicate).</param>
+/// <param name="Position">For a duplicate: which place that story holds in the room (1 is first).</param>
+/// <param name="Key">For Added: <c>owner/repo#123</c>.</param>
+/// <param name="Title">For Added: the issue's title.</param>
+/// <param name="RetryAfterSeconds">For RateLimited: how long to wait.</param>
+public sealed record BulkLinkResult(
+    string Input,
+    BulkLinkStatus Status,
+    string? Message = null,
+    Guid? StoryId = null,
+    int? Position = null,
+    string? Key = null,
+    string? Title = null,
+    int? RetryAfterSeconds = null);
+
+/// <summary>The answer to a bulk add: one result per link, in the order they were sent.</summary>
+/// <param name="Results"></param>
+/// <param name="Added">How many stories were created.</param>
+/// <param name="Change">The story list after the last story was added, or null when nothing was.</param>
+public sealed record BulkAddResponse(IReadOnlyList<BulkLinkResult> Results, int Added, StoriesChangedEvent? Change);
+
+/// <summary>Body of <c>PUT /api/rooms/{code}/github-repository</c>.</summary>
+/// <param name="Repository"><c>owner/repo</c>, a github.com link to it, or just the repository's name; null or empty clears it.</param>
+public sealed record ChangeGitHubRepositoryRequest(string? Repository);
+
+/// <summary>Pushed (and returned) when the room's default repository changes.</summary>
+public sealed record GitHubRepositoryChangedEvent(string? Repository);
 
 /// <summary>Body of <c>POST /api/rooms/{code}/stories</c> and <c>PATCH /api/rooms/{code}/stories/{id}</c>.</summary>
 /// <param name="Title">Required, 1 to 200 characters after trimming.</param>
@@ -292,6 +351,8 @@ public sealed record HistoryRoomInfo(
 /// <param name="CreatedAt"></param>
 /// <param name="EstimatedAt"></param>
 /// <param name="Rounds"></param>
+/// <param name="ExternalKey">For a GitHub story, <c>owner/repo#123</c>.</param>
+/// <param name="ExternalUrl">For a GitHub story, the issue's own github.com address.</param>
 public sealed record HistoryStory(
     Guid Id,
     string Title,
@@ -302,7 +363,9 @@ public sealed record HistoryStory(
     string? FinalEstimate,
     DateTimeOffset CreatedAt,
     DateTimeOffset? EstimatedAt,
-    IReadOnlyList<HistoryRound> Rounds);
+    IReadOnlyList<HistoryRound> Rounds,
+    string? ExternalKey = null,
+    string? ExternalUrl = null);
 
 /// <summary>One voting round of a story, including re-votes.</summary>
 /// <param name="Round"></param>

@@ -19,9 +19,11 @@ internal static partial class StoryEndpoints
             .WithName("AddGitHubStory")
             .WithSummary("Add a story from a GitHub issue or pull request link (facilitator only).")
             .WithDescription(
-                "The link is parsed strictly and only issues of the organization are accepted; the server builds the "
+                "Send one link, or up to 50 links. The link is parsed strictly and only issues of the organization are accepted; the server builds the "
                 + "API address itself and reads the issue with the installation token. The title, state and body are "
-                + "stored. The same issue cannot be added twice to a room (409).");
+                + "stored. One link: the same issue cannot be added twice to a room (409). Several links: they are added one at a "
+                + "time in the order sent, the room's list fills as they land, and the answer has one result per link "
+                + "(added, duplicate, invalid, not found, rate limited, error); partial success is a 200.");
 
         group.MapGet("/{storyId:guid}/body", GetStoryBodyAsync)
             .WithName("GetStoryBody")
@@ -38,7 +40,10 @@ internal static partial class StoryEndpoints
                 + "the app can no longer see it, the stored body is cleared and the title is kept.");
     }
 
-    private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> AddGitHubStoryAsync(
+    /// <summary>The most links one request may carry.</summary>
+    public const int MaxBulkLinks = 50;
+
+    private static async Task<Results<Ok<StoriesChangedEvent>, Ok<BulkAddResponse>, ValidationProblem, ProblemHttpResult>> AddGitHubStoryAsync(
         string code,
         AddGitHubStoryRequest? request,
         RoomService rooms,
@@ -55,9 +60,48 @@ internal static partial class StoryEndpoints
             return problem!;
         }
 
+        if (request?.Links is { } links)
+        {
+            if (request.Link is not null)
+            {
+                return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["Links"] = ["Send either one link or a list of links, not both."],
+                });
+            }
+
+            if (links.Count == 0 || links.Count > MaxBulkLinks)
+            {
+                return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["Links"] = [string.Create(CultureInfo.InvariantCulture, $"Send between 1 and {MaxBulkLinks} links at a time.")],
+                });
+            }
+
+            var group = hub.Clients.Group(RoomGroups.Name(room.Id));
+            var many = await gitHubStories.AddManyAsync(
+                room,
+                participant,
+                [.. links.Select(link => link ?? string.Empty)],
+                change => new ValueTask(group.StoriesChanged(change)),
+                cancellationToken);
+            return many.Response is { } response
+                ? TypedResults.Ok(response)
+                : Widen(await CompleteGitHubAsync(room, new GitHubStoryOutcome(many.Status), github.Value.Organization, hub, http));
+        }
+
         var outcome = await gitHubStories.AddAsync(room, participant, request?.Link, cancellationToken);
-        return await CompleteGitHubAsync(room, outcome, github.Value.Organization, hub, http);
+        return Widen(await CompleteGitHubAsync(room, outcome, github.Value.Organization, hub, http));
     }
+
+    private static Results<Ok<StoriesChangedEvent>, Ok<BulkAddResponse>, ValidationProblem, ProblemHttpResult> Widen(
+        Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult> result) => result.Result switch
+        {
+            Ok<StoriesChangedEvent> ok => ok,
+            ValidationProblem invalid => invalid,
+            ProblemHttpResult problem => problem,
+            _ => throw new InvalidOperationException("Unexpected result type."),
+        };
 
     private static async Task<Results<Ok<StoryBodyResponse>, StatusCodeHttpResult, ProblemHttpResult>> GetStoryBodyAsync(
         string code,
