@@ -669,7 +669,7 @@ The Content-Security-Policy allows images from `https://avatars.githubuserconten
 nothing else new. The access-denied page is served by the API with status **403** (the Angular route of the same
 name is what `ng serve` shows).
 
-## GitHub issue stories (chunk G4)
+## GitHub issue stories (chunks G4 and G5)
 
 "+ New" has two tabs. **GitHub issue** (the default) takes one pasted link and builds the story from the issue;
 **Text only** is the typed-in story from before. Only the facilitator sees "+ New".
@@ -684,7 +684,7 @@ name is what `ng serve` shows).
 - **Duplicates are refused** (`409`, `urn:planning-poker:story-duplicate`, with the story's id and position). The
   dialog offers "Show story N". Renames and transfers do not create a second copy: the key is the GitHub issue id.
 - **What is stored:** title, state (Open or Closed), kind (issue or pull request), the ETag, when it was fetched and
-  the sanitized HTML of the description (in its own table, up to 256 KB, never sent to browsers in G4). The
+  the sanitized HTML of the description (in its own table, up to 256 KB, sent only by the body endpoint below). The
   title is cut at 200 characters. A room holds at most 500 stories.
 - **Links:** the title is an external link to `https://github.com/...` (the client only links addresses that start
   with that), opens in a new tab with `rel="noopener noreferrer"`; the backlog row also has an adjacent icon link.
@@ -701,6 +701,23 @@ Problems come back as `application/problem+json`: `400` invalid link (field `Lin
 found, or the app is not installed on {repo}..."), `409 story-duplicate` / `story-limit`, `410 github-gone`, `429
 github-rate-limited` and `429 github-fetch-limit` (both with `Retry-After`), `502 github-unavailable`, `503
 github-not-configured`.
+
+**The description on the board (chunk G5).** The current GitHub story shows its description under the linked title,
+for everybody in the room (voters and observers too): a bordered panel that scrolls (about 40% of the screen height),
+can be focused with Tab and scrolled with the keyboard, and has a **Collapse / Expand** button. It starts collapsed
+to about six lines on a phone (and expanded elsewhere); the choice is remembered in the browser
+(`localStorage` key `pp-issue-body`, a flag only). Images, video and audio are links that say "open on GitHub"
+(nothing from GitHub's image hosts is loaded), task-list boxes are text with a name ("Done" / "Not done"), and the
+description's headings start two levels below the story title.
+
+- `GET /api/rooms/{code}/stories/{id}/body` (any participant of the room; `404` for a typed-in story or one from
+  another room) returns `{ storyId, bodyVersion, html, truncated }`. The `ETag` is the body version, the answer is
+  `Cache-Control: private, no-cache`, and `If-None-Match` gets `304`. Reading never calls GitHub.
+- The body is **not** in the snapshot or in any hub message. Browsers load it again only when the story's
+  `bodyVersion` changes, which the room learns from the same `storiesChanged` message as every other change, so a
+  facilitator's Refresh (or an issue that disappears) updates every browser without a reload.
+- The HTML is sanitized by the server (allowlist) **and** again by Angular's own sanitizer in the browser, which
+  is not bypassed. A story whose issue is gone or hidden shows why, and what to do about it.
 
 **Privacy note (installation scope).** Stories are fetched with the GitHub App's _installation_ token, not with the
 person's own permissions. Any signed-in member can therefore put the title (and, from G5, the description) of any
@@ -764,6 +781,7 @@ production ones.
 
 | Setting                                    | Default | Meaning                                                                                                  |
 | ------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------- |
+| `Security:RequireTrustedTypes`              | `false` | Add `require-trusted-types-for 'script'` to the page's CSP, so only Angular's own sanitizer can feed HTML to the browser. The app and the issue description were checked under it (dev bundle and production bundle); turn it on in staging first |
 | `Security:RequireHttps`                    | `false` | Redirect HTTP to HTTPS (308), send HSTS (180 days), and always mark cookies `Secure`. `true` in Production |
 | `Security:HttpsPort`                       | `443`   | Port used in the redirect                                                                                |
 | `Security:ForwardedHeaders:Enabled`        | `false` | Trust `X-Forwarded-For` and `X-Forwarded-Proto` from a reverse proxy. `true` in Production               |

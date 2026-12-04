@@ -149,6 +149,17 @@ export interface StoryDraftRequest {
   description?: string | null;
 }
 
+/**
+ * `GET /api/rooms/{code}/stories/{id}/body`: the description of a GitHub story, already sanitized by the server
+ * (empty when there is none). Never part of a snapshot or an event.
+ */
+export interface StoryBody {
+  storyId: string;
+  bodyVersion: number;
+  html: string;
+  truncated: boolean;
+}
+
 /** Body of `POST /api/rooms/{code}/stories/github`. */
 export interface AddGitHubStoryRequest {
   link: string;

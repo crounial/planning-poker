@@ -1,7 +1,7 @@
 # GitHub sign-in and GitHub-issue stories: plan
 
-Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, G2 with G3 (pushed together) and G4 are built
-and pushed (see "G1 status", "G2/G3 status" and "G4 status" under section 11); G5 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
+Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, G2 with G3 (pushed together), G4 and G5 are built
+and pushed (see "G1 status", "G2/G3 status", "G4 status" and "G5 status" under section 11); G6 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
 same day after crowndog's review of `fc7163c`** (see the next section).
 
 The request, verbatim from crowndog:
@@ -700,7 +700,7 @@ Chosen: **GitHub-rendered HTML, sanitized again on the server**, and Angular's o
      no `id`, no `style`, no `on*`, no `srcset`;
    - URL schemes: `http`, `https` and `mailto` for `href`; `img src` rewritten (6.3); relative URLs resolved
      against `https://github.com/`;
-   - every `<a>` gets `target="_blank"`, `rel="noopener noreferrer nofollow"`, `referrerpolicy="no-referrer"`;
+   - every `<a>` gets `target="_blank"`, `rel="noopener noreferrer nofollow"` (`noreferrer` already withholds the referrer, and a `referrerpolicy` attribute would only make Angular's own sanitizer complain);
    - `<video>`, `<iframe>`, `<svg>`, `<form>`, `<style>`, `<script>`, `<object>`, `<embed>`, `<link>`, `<meta>` are
      removed (a video attachment becomes a link "Video attached: open on GitHub").
    - size cap 256 KB after sanitising; a notice and a link when cut. Cut at a block boundary and re-sanitize so
@@ -1082,6 +1082,43 @@ with these differences:
 - Tests: xUnit (endpoint authorisation, body absent from broadcasts, change detection); Vitest (component states,
   a11y attributes); Playwright (every participant sees the body, refresh, XSS inert, keyboard, axe light and dark,
   screenshots desktop and mobile).
+
+**G5 status (done, pushed as two fast-forward commits: server and xUnit, then UI, e2e and docs).** Built as scoped,
+with these differences:
+- *No migration.* G4 already stored the body, its version and the truncation flag.
+- *Endpoint:* `GET /api/rooms/{code}/stories/{id}/body` returns `{ storyId, bodyVersion, html, truncated }` to any
+  participant of the room (`401` signed out, `403` not in the room, `404` for a typed-in story or another room's
+  story). `ETag` is `"<bodyVersion>"`, `Cache-Control: private, no-cache` (so the browser keeps a copy but must
+  revalidate; the API group's usual `no-store` is overridden on purpose), `If-None-Match` gets `304`. It never calls
+  GitHub. A story with no description, or whose issue is gone or hidden, answers an empty `html` with its version.
+- *Auto-refresh:* there is no new hub message. The board loads the body again when the current story's
+  `bodyVersion` changes in the story list that a refresh already broadcasts; an unchanged refresh (`304` from
+  GitHub) downloads nothing (Playwright asserts no `/body` request).
+- *Component:* `app-issue-body` under the title and chips: loading skeleton, "No description provided.", deleted
+  and not-visible messages (the latter says to ask an org owner to add the repository to the app's installation),
+  a retry on a failed load, a truncated notice, and a **Collapse / Expand** toggle (`aria-expanded`,
+  remembered in `localStorage` under `pp-issue-body`, collapsed to about six lines on a phone by default). The
+  scrollable region is `role="region"`, `aria-label="Issue description"`, `tabindex="0"` (axe passes in both
+  themes). The "View on GitHub" link sits in the panel's header row; the Refresh button and "Updated N min ago"
+  stay in the chips line from G4.
+- *Sanitizer changes found while building the UI:* task-list checkboxes become `<span class="task-state"
+  role="img" aria-label="Done|Not done">☑|☐</span>` (a disabled checkbox with no label fails axe, and Angular's
+  own sanitizer strips `<input>` anyway); headings are demoted by two levels (h1 becomes h3, capped at h6) so the
+  description does not read as new sections of the page next to the board's single h2; `referrerpolicy` is no
+  longer added to links (`rel` already has `noreferrer`, and Angular's sanitizer drops the attribute with a
+  console warning in development).
+- *Two sanitizers:* the HTML is rendered with `[innerHTML]`, so Angular's sanitizer runs on top of the server's. It
+  is not bypassed. A Vitest case feeds it hostile markup.
+- *Trusted Types (evaluated):* `Security:RequireTrustedTypes` (default **off**) appends `require-trusted-types-for
+  'script'` to the page's CSP. The app with a description on screen runs under it with no violation (Playwright
+  `trusted-types.e2e.ts`, which also proves the policy is enforced), and the production bundle served by the API
+  with the real header was checked by hand the same way. It stays off by default because only the paths exercised
+  there were checked; switch it on in staging first.
+- *Test robustness (asked for in the G5 brief):* SQL migrations in the xUnit suite are queued three at a time with a
+  two-minute command timeout, and the hub tests wait up to 45 seconds for a message (a passing run never waits
+  that long). Earlier full runs had timeouts under load that passed when run alone.
+- *Deferred as planned:* images stay "open on GitHub" placeholders (G8 is the optional proxy), export and history
+  columns are G6.
 
 **G6. Bulk paste and shorthand**
 - Scope: multi-link parsing (newline, commas, markdown links), preview counts, `links[]` endpoint with per-link

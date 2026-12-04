@@ -14,6 +14,7 @@ import {
   RoomSnapshot,
   RoundReset,
   StoriesChangedEvent,
+  StoryBody,
   StoryDraftRequest,
   StoryPage,
   RoomClosedEvent,
@@ -105,6 +106,15 @@ export class RoomsApi {
     const body: AddGitHubStoryRequest = { link };
     return this.http
       .post<StoriesChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/stories/github`, body)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** The stored description of a story made from an issue. The browser revalidates it with the ETag. */
+  getStoryBody(code: string, storyId: string): Observable<StoryBody> {
+    return this.http
+      .get<StoryBody>(
+        `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}/body`,
+      )
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 

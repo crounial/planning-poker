@@ -1,0 +1,55 @@
+<div class="issue-panel">
+  <div class="issue-head">
+    <button
+      type="button"
+      class="secondary issue-toggle"
+      aria-controls="issue-body-region"
+      [attr.aria-expanded]="!collapsed()"
+      (click)="toggle()"
+    >
+      {{ collapsed() ? 'Expand' : 'Collapse' }}<span class="visually-hidden"> description</span>
+    </button>
+    @if (url(); as href) {
+      <a class="issue-view-link" [href]="href" target="_blank" rel="noopener noreferrer"
+        >View on GitHub<span class="visually-hidden"> (opens in a new tab)</span></a
+      >
+    }
+  </div>
+  <div
+    id="issue-body-region"
+    class="issue-body"
+    [class.issue-body-collapsed]="collapsed()"
+    role="region"
+    aria-label="Issue description"
+    tabindex="0"
+    [attr.aria-busy]="load() === 'loading' ? 'true' : null"
+  >
+    @if (!story().hasBody) {
+      <p class="issue-note">{{ emptyNote() }}</p>
+    } @else {
+      @switch (load()) {
+        @case ('ready') {
+          <div class="issue-html" [innerHTML]="html()"></div>
+        }
+        @case ('error') {
+          <p class="issue-note" role="alert">
+            The description could not be loaded.
+            <button type="button" class="secondary issue-retry" (click)="again()">Try again</button>
+          </p>
+        }
+        @default {
+          <div class="issue-skeleton" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <p class="visually-hidden" role="status">Loading the description…</p>
+        }
+      }
+    }
+    @if (showTruncated() && story().hasBody) {
+      <p class="issue-note issue-truncated">
+        This description is long, so only the first part is shown. Open the issue on GitHub for the
+        rest.
+      </p>
+    }
+  </div>
+</div>

@@ -8,6 +8,7 @@ import {
   signal,
 } from '@angular/core';
 import { CardFace } from '../card-face/card-face';
+import { IssueBody } from '../issue-body/issue-body';
 import { ApiError } from '../rooms/api-error';
 import { agoText, safeGitHubUrl } from '../rooms/github-link';
 import { RevealedResult, RoomSnapshot, StoryInfo } from '../rooms/models';
@@ -27,7 +28,7 @@ interface ResultCard {
  */
 @Component({
   selector: 'app-board',
-  imports: [CardFace],
+  imports: [CardFace, IssueBody],
   templateUrl: './board.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

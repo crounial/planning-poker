@@ -327,6 +327,8 @@ describe('Board', () => {
 
       expect(root.querySelector('#board-heading')?.textContent).toContain('Renamed on GitHub');
       expect(root.querySelector('[role="status"]')?.textContent).toContain('Checked GitHub');
+      // (the description under the title loads from its own endpoint; its own spec covers that)
+      http.match((request) => request.url.endsWith('/body'));
       http.verify();
     });
 

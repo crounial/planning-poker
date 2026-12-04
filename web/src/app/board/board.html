@@ -67,6 +67,7 @@
         }
       </p>
       <p class="visually-hidden" role="status">{{ refreshNote() }}</p>
+      <app-issue-body [code]="snap.room.code" [story]="current" />
     }
     @if (current.description) {
       <p class="board-description">{{ current.description }}</p>
