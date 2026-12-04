@@ -13,6 +13,12 @@ public class Participant
 
     public ParticipantRole Role { get; set; }
 
+    /// <summary>
+    /// Lower-case hex SHA-256 of this participant's secret token (see <see cref="ParticipantToken"/>).
+    /// The token itself is never stored. The Facilitator-role participant's token is the facilitator token.
+    /// </summary>
+    public string TokenHash { get; set; } = string.Empty;
+
     public bool IsConnected { get; set; }
 
     public DateTimeOffset LastSeenAt { get; set; }

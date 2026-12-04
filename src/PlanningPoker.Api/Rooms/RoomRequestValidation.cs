@@ -1,0 +1,166 @@
+using PlanningPoker.Domain.Rooms;
+
+namespace PlanningPoker.Api.Rooms;
+
+/// <summary>Validated, normalized input for creating a room.</summary>
+internal sealed record ValidCreateRoom(
+    string Name,
+    string DisplayName,
+    DeckKind DeckKind,
+    IReadOnlyList<string>? CustomDeck,
+    string? Passphrase,
+    int TimerSecondsDefault);
+
+/// <summary>Validated, normalized input for joining a room.</summary>
+internal sealed record ValidJoinRoom(string DisplayName, ParticipantRole Role, string? Passphrase);
+
+internal static class RoomRequestValidation
+{
+    public const int MaxNameLength = 100;
+    public const int MaxDisplayNameLength = 50;
+    public const int MinPassphraseLength = 4;
+    public const int MaxPassphraseLength = 100;
+    public const int MinCustomCards = 2;
+    public const int MaxCustomCards = 20;
+    public const int MaxCardLength = 32;
+    public const int MaxTimerSeconds = 3600;
+
+    public static bool TryValidate(
+        CreateRoomRequest? request,
+        out ValidCreateRoom? valid,
+        out Dictionary<string, string[]> errors)
+    {
+        errors = [];
+        valid = null;
+        if (request is null)
+        {
+            errors[""] = ["A JSON request body is required."];
+            return false;
+        }
+
+        var name = (request.Name ?? string.Empty).Trim();
+        if (name.Length is 0 or > MaxNameLength || name.Any(char.IsControl))
+        {
+            errors[nameof(request.Name)] = [$"Name is required and must be at most {MaxNameLength} characters."];
+        }
+
+        var displayName = ValidateDisplayName(request.DisplayName, nameof(request.DisplayName), errors);
+
+        var deckKind = request.DeckKind ?? DeckKind.Fibonacci;
+        List<string>? cards = null;
+        if (deckKind == DeckKind.Custom)
+        {
+            cards = ValidateCustomDeck(request.CustomDeck, errors);
+        }
+        else if (request.CustomDeck is { Count: > 0 })
+        {
+            errors[nameof(request.CustomDeck)] = ["CustomDeck is only allowed when DeckKind is Custom."];
+        }
+
+        var passphrase = ValidatePassphrase(request.Passphrase, nameof(request.Passphrase), errors);
+
+        var timer = request.TimerSecondsDefault ?? 0;
+        if (timer is < 0 or > MaxTimerSeconds)
+        {
+            errors[nameof(request.TimerSecondsDefault)] = [$"TimerSecondsDefault must be between 0 and {MaxTimerSeconds}."];
+        }
+
+        if (errors.Count > 0)
+        {
+            return false;
+        }
+
+        valid = new ValidCreateRoom(name, displayName!, deckKind, cards, passphrase, timer);
+        return true;
+    }
+
+    public static bool TryValidate(
+        JoinRoomRequest? request,
+        out ValidJoinRoom? valid,
+        out Dictionary<string, string[]> errors)
+    {
+        errors = [];
+        valid = null;
+        if (request is null)
+        {
+            errors[""] = ["A JSON request body is required."];
+            return false;
+        }
+
+        var displayName = ValidateDisplayName(request.DisplayName, nameof(request.DisplayName), errors);
+
+        var role = request.Role ?? ParticipantRole.Voter;
+        if (role == ParticipantRole.Facilitator)
+        {
+            errors[nameof(request.Role)] = ["Role must be Voter or Observer."];
+        }
+
+        // Not length-limited to the creation rules: a wrong passphrase is a 403, not a validation error.
+        var passphrase = string.IsNullOrEmpty(request.Passphrase) ? null : request.Passphrase;
+        if (passphrase is { Length: > MaxPassphraseLength })
+        {
+            errors[nameof(request.Passphrase)] = [$"Passphrase must be at most {MaxPassphraseLength} characters."];
+        }
+
+        if (errors.Count > 0)
+        {
+            return false;
+        }
+
+        valid = new ValidJoinRoom(displayName!, role, passphrase);
+        return true;
+    }
+
+    private static string? ValidateDisplayName(string? value, string field, Dictionary<string, string[]> errors)
+    {
+        var displayName = (value ?? string.Empty).Trim();
+        if (displayName.Length is 0 or > MaxDisplayNameLength || displayName.Any(char.IsControl))
+        {
+            errors[field] = [$"DisplayName is required and must be at most {MaxDisplayNameLength} characters."];
+            return null;
+        }
+
+        return displayName;
+    }
+
+    private static string? ValidatePassphrase(string? value, string field, Dictionary<string, string[]> errors)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return null;
+        }
+
+        if (value.Length is < MinPassphraseLength or > MaxPassphraseLength)
+        {
+            errors[field] = [$"Passphrase must be {MinPassphraseLength} to {MaxPassphraseLength} characters when set."];
+            return null;
+        }
+
+        return value;
+    }
+
+    private static List<string>? ValidateCustomDeck(IReadOnlyList<string>? deck, Dictionary<string, string[]> errors)
+    {
+        const string field = "CustomDeck";
+        if (deck is null || deck.Count < MinCustomCards || deck.Count > MaxCustomCards)
+        {
+            errors[field] = [$"CustomDeck needs {MinCustomCards} to {MaxCustomCards} cards when DeckKind is Custom."];
+            return null;
+        }
+
+        var cards = deck.Select(c => (c ?? string.Empty).Trim()).ToList();
+        if (cards.Any(c => c.Length is 0 or > MaxCardLength || c.Any(char.IsControl)))
+        {
+            errors[field] = [$"Each card must be 1 to {MaxCardLength} characters."];
+            return null;
+        }
+
+        if (cards.Distinct(StringComparer.OrdinalIgnoreCase).Count() != cards.Count)
+        {
+            errors[field] = ["Cards must be distinct (ignoring case)."];
+            return null;
+        }
+
+        return cards;
+    }
+}

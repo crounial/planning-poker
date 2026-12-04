@@ -17,7 +17,9 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
         await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
 
         Assert.Empty(await context.Database.GetPendingMigrationsAsync(TestContext.Current.CancellationToken));
-        Assert.Single(await context.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(
+            context.Database.GetMigrations(),
+            await context.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
         Assert.False(context.Database.HasPendingModelChanges(), "Model changed without a new migration.");
     }
 
@@ -296,6 +298,40 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
         Assert.Equal("1", (await context.Votes.SingleAsync(token)).CardLabel);
     }
 
+    [Fact]
+    public async Task Display_names_are_unique_per_room_ignoring_case_but_reusable_across_rooms()
+    {
+        var connectionString = await sql.CreateMigratedDatabaseAsync();
+        var token = TestContext.Current.CancellationToken;
+        var first = NewRoom("NAME01");
+        NewParticipant(first, "Ada", ParticipantRole.Facilitator);
+        var second = NewRoom("NAME02");
+        NewParticipant(second, "Ada", ParticipantRole.Facilitator);
+
+        await using var context = SqlServerFixture.CreateContext(connectionString);
+        context.Rooms.AddRange(first, second);
+        await context.SaveChangesAsync(token);
+
+        NewParticipant(first, "ADA", ParticipantRole.Voter);
+        await AssertViolatesAsync("IX_Participants_RoomId_DisplayName", () => context.SaveChangesAsync(token));
+    }
+
+    [Fact]
+    public async Task Token_hashes_are_unique()
+    {
+        var connectionString = await sql.CreateMigratedDatabaseAsync();
+        var token = TestContext.Current.CancellationToken;
+        var room = NewRoom("TOKEN1");
+        var ada = NewParticipant(room, "Ada", ParticipantRole.Facilitator);
+        var grace = NewParticipant(room, "Grace", ParticipantRole.Voter);
+        grace.TokenHash = ada.TokenHash;
+
+        await using var context = SqlServerFixture.CreateContext(connectionString);
+        context.Rooms.Add(room);
+
+        await AssertViolatesAsync("IX_Participants_TokenHash", () => context.SaveChangesAsync(token));
+    }
+
     /// <summary>Asserts the save failed because of the named SQL Server constraint or index.</summary>
     private static async Task AssertViolatesAsync(string constraintName, Func<Task> save)
     {
@@ -322,6 +358,7 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
             Room = room,
             DisplayName = name,
             Role = role,
+            TokenHash = ParticipantToken.Create().Hash,
             JoinedAt = _now,
             LastSeenAt = _now,
         };

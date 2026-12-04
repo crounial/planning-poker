@@ -2,8 +2,8 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 2 of 12 (data model and EF Core). The solution builds, lints, and tests clean and has a
-migrated database schema, but there are no product features yet. The design, data model, hosting estimates, and the chunk list are in
+**Status:** chunk 3 of 12 (rooms API: create and join). The REST API can create a room, join it by code, and
+return a room snapshot; there is no UI yet (that is chunk 4). The design, data model, hosting estimates, and the chunk list are in
 [`docs/plan.md`](docs/plan.md).
 
 ## Stack
@@ -166,6 +166,48 @@ dotnet ef migrations has-pending-model-changes --project src/PlanningPoker.Infra
 Stop the database with `podman compose down` (add `-v` to also delete its data). In production the API reads
 `ConnectionStrings__PlanningPoker` from the environment (or Key Vault) and targets Azure SQL Database.
 
+## Rooms API
+
+Chunk 3 adds the first endpoints. With the database running and migrated (see above) and the API started, the
+OpenAPI document is at <http://localhost:5080/openapi/v1.json> (Development only). In PowerShell:
+
+```powershell
+# Create a room; you become its facilitator. The token also arrives as an HTTP-only cookie, which
+# -SessionVariable keeps for the later calls.
+$room = Invoke-RestMethod -Method Post -Uri http://localhost:5080/api/rooms -ContentType 'application/json' `
+  -Body '{"name":"Sprint 42","displayName":"Ada"}' -SessionVariable ada
+$room.code          # the join code, for example JQSYHM
+
+# Someone else joins with the code and a display name (add "passphrase" if the room has one)
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/join" -ContentType 'application/json' `
+  -Body '{"displayName":"Grace"}' -SessionVariable grace
+
+# Room snapshot, as Grace
+Invoke-RestMethod -Uri "http://localhost:5080/api/rooms/$($room.code)" -WebSession $grace
+```
+
+| Endpoint                      | Purpose                                    | Success | Errors                                                                          |
+| ----------------------------- | ------------------------------------------ | ------- | ------------------------------------------------------------------------------- |
+| `POST /api/rooms`             | Create a room and its facilitator          | 201     | 400 validation                                                                  |
+| `POST /api/rooms/{code}/join` | Join as `Voter` (default) or `Observer`    | 201     | 400 validation, 403 passphrase, 404 no such room, 409 name taken or room closed |
+| `GET /api/rooms/{code}`       | Snapshot: room, you, participants, stories | 200     | 401 no valid token, 404 no such room                                            |
+
+Errors are RFC 9457 problem details (`application/problem+json`).
+
+How identity works (there are no accounts):
+
+- Creating or joining returns a 256-bit random **token** once, and sets it as an HTTP-only, `SameSite=Lax`
+  cookie named `pp_<code>` (30 days; `Secure` whenever the request is HTTPS). The token is also in the response
+  body so it can be saved; send it later as `Authorization: Bearer <token>` (for example from another device).
+- Only the SHA-256 **hash** of the token is stored. The facilitator token is simply the token of the
+  participant whose role is `Facilitator`; there is one token per participant.
+- Display names are unique within a room, case-insensitively. Join codes are 6 characters from an alphabet
+  without look-alikes and are matched case-insensitively.
+- Optional room passphrases are stored as PBKDF2-SHA256 hashes (600,000 iterations, per-room salt).
+- Responses are `Cache-Control: no-store`. No tokens or hashes are logged or returned in snapshots.
+- Not yet in place (chunk 12, hardening): rate limiting of passphrase guesses, forwarded-header handling
+  behind a proxy, and production HTTPS settings.
+
 ## Secrets and configuration
 
 Never commit secrets, passwords, or connection strings.
@@ -188,8 +230,8 @@ Directory.Build.props               warnings-as-errors, nullable, analyzers (all
 Directory.Packages.props            central NuGet package versions
 .editorconfig / .gitattributes      code style and line endings (LF; .sln stays CRLF)
 compose.yaml                         local SQL Server 2025 (loopback only; Podman or Docker)
-src/PlanningPoker.Api               ASP.NET Core API (minimal host + /api/health for now)
-src/PlanningPoker.Domain            entities and enums (Room, Participant, Story, Vote)
+src/PlanningPoker.Api               ASP.NET Core API: /api/health and the rooms endpoints (Rooms/)
+src/PlanningPoker.Domain            entities and enums, join codes, token and passphrase hashing
 src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migrations
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
 tests/PlanningPoker.Api.Tests       xUnit v3: WebApplicationFactory and Testcontainers SQL Server tests
