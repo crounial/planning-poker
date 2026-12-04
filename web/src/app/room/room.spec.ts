@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { HUB_CONNECTION_FACTORY } from '../rooms/room-hub';
 import { SessionStore } from '../rooms/session-store';
 import {
@@ -17,6 +18,7 @@ import {
   typeInto,
 } from '../../testing/test-helpers';
 import { RoomSnapshot } from '../rooms/models';
+import { RoomsApi } from '../rooms/rooms-api';
 import { RoomPage } from './room';
 
 describe('RoomPage', () => {
@@ -34,9 +36,50 @@ describe('RoomPage', () => {
     await tick();
   }
 
+  const historyPayload = {
+    room: {
+      code: 'ABC234',
+      name: 'Sprint 42',
+      deckKind: 'Custom' as const,
+      customDeck: ['S', 'M', 'L'],
+      cards: ['S', 'M', 'L'],
+      status: 'Open' as const,
+      createdAt: snapshot.room.createdAt,
+      closedAt: null as string | null,
+    },
+    stories: [
+      {
+        id: 's-1',
+        title: 'Story 1',
+        description: null,
+        status: 'Voting' as const,
+        sortOrder: 1,
+        currentRound: 1,
+        finalEstimate: null,
+        createdAt: snapshot.room.createdAt,
+        estimatedAt: null,
+        rounds: [
+          {
+            round: 1,
+            revealed: false,
+            revealedAt: null,
+            finalEstimate: null,
+            stats: null,
+            votes: [],
+          },
+        ],
+      },
+    ],
+  };
+
+  /** Tick, answer any history GET the history view started, then settle. */
+  async function settleView(): Promise<void> {
+    await settle(fixture);
+  }
+
   async function flushSnapshot(): Promise<void> {
     http.expectOne('/api/rooms/ABC234').flush(snapshot);
-    await settle(fixture);
+    await settleView();
   }
 
   beforeEach(() => {
@@ -50,6 +93,7 @@ describe('RoomPage', () => {
       ],
     });
     http = TestBed.inject(HttpTestingController);
+    vi.spyOn(TestBed.inject(RoomsApi), 'getHistory').mockReturnValue(of(historyPayload));
   });
 
   afterEach(() => http.verify());
@@ -61,6 +105,7 @@ describe('RoomPage', () => {
     const request = http.expectOne('/api/rooms/ABC234');
     expect(request.request.method).toBe('GET');
     request.flush(snapshot);
+    await settleView();
   });
 
   it('renders the room, who you are, and the participants', async () => {
@@ -72,7 +117,7 @@ describe('RoomPage', () => {
         { ...person('p-2', 'Grace', true), role: 'Voter' },
       ],
     });
-    await settle(fixture);
+    await settleView();
 
     expect(root.querySelector('h1')?.textContent).toContain('Sprint 42');
     expect(root.querySelector('.code-large')?.textContent).toContain('ABC234');
@@ -115,7 +160,7 @@ describe('RoomPage', () => {
         },
       ],
     });
-    await settle(fixture);
+    await settleView();
 
     expect(root.querySelector('.stories')?.textContent).toContain('Login page');
     expect(text(fixture)).not.toContain('No stories yet.');
@@ -126,7 +171,7 @@ describe('RoomPage', () => {
     http
       .expectOne('/api/rooms/ABC234')
       .flush({ ...snapshot, room: { ...snapshot.room, status: 'Closed' } });
-    await settle(fixture);
+    await settleView();
 
     expect(root.querySelector('.badge')?.textContent).toContain('Closed');
     expect(root.querySelector('.badge')?.classList).toContain('badge-closed');
@@ -137,14 +182,14 @@ describe('RoomPage', () => {
     http
       .expectOne('/api/rooms/ABC234')
       .flush({ title: 'Not a participant' }, { status: 401, statusText: 'Unauthorized' });
-    await settle(fixture);
+    await settleView();
 
     expect(text(fixture)).toContain('Join room ABC234');
     expect(root.querySelector('#join-code')).toBeNull();
 
     typeInto(root, '#join-display-name', 'Grace');
     submit(root);
-    await settle(fixture);
+    await settleView();
     http
       .expectOne('/api/rooms/ABC234/join')
       .flush({ ...session, displayName: 'Grace', role: 'Voter' });
@@ -161,7 +206,7 @@ describe('RoomPage', () => {
     http
       .expectOne('/api/rooms/ZZZZZZ')
       .flush({ title: 'Room not found' }, { status: 404, statusText: 'Not Found' });
-    await settle(fixture);
+    await settleView();
 
     expect(root.querySelector('h1')?.textContent).toContain('Room not found');
     expect(text(fixture)).toContain('ZZZZZZ');
@@ -173,7 +218,7 @@ describe('RoomPage', () => {
     http
       .expectOne('/api/rooms/ABC234')
       .flush({ title: 'The server had a problem' }, { status: 500, statusText: 'Server Error' });
-    await settle(fixture);
+    await settleView();
     expect(text(fixture)).toContain('The server had a problem');
 
     click(root, 'button');
@@ -195,7 +240,7 @@ describe('RoomPage', () => {
       expect(text(fixture)).toContain('cannot be recovered');
 
       click(root, '.token-panel button:last-of-type');
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('#access-token')).toBeNull();
       expect(TestBed.inject(SessionStore).latest()).toBeNull();
@@ -226,7 +271,7 @@ describe('RoomPage', () => {
       await flushSnapshot();
 
       click(root, '.invite button');
-      await settle(fixture);
+      await settleView();
 
       expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/r/ABC234`);
       expect(root.querySelector('[role="status"]')?.textContent).toContain('Invite link copied');
@@ -238,7 +283,7 @@ describe('RoomPage', () => {
       await flushSnapshot();
 
       click(root, '.invite button');
-      await settle(fixture);
+      await settleView();
 
       expect(text(fixture)).toContain('Copy is not available here');
     });
@@ -255,7 +300,7 @@ describe('RoomPage', () => {
     ) {
       await open();
       http.expectOne('/api/rooms/ABC234').flush(roomWith(participants));
-      await settle(fixture);
+      await settleView();
     }
 
     it('connects to the room hub once the room has loaded, and says it is live', async () => {
@@ -270,7 +315,7 @@ describe('RoomPage', () => {
       http
         .expectOne('/api/rooms/ABC234')
         .flush({ title: 'Not a participant' }, { status: 401, statusText: 'Unauthorized' });
-      await settle(fixture);
+      await settleView();
 
       expect(hubs.created).toEqual([]);
     });
@@ -281,7 +326,7 @@ describe('RoomPage', () => {
       hubs
         .last()
         .emit('participantJoined', person('p-3', 'Linus', false, '2026-12-04T03:05:00+00:00'));
-      await settle(fixture);
+      await settleView();
 
       expect(text(fixture)).toContain('Linus');
       expect(root.querySelector('#offline-heading')?.textContent).toContain('Offline (1)');
@@ -293,7 +338,7 @@ describe('RoomPage', () => {
       expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
 
       hubs.last().emit('presenceChanged', { participantId: 'p-1', isConnected: false, at: 'x' });
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (1)');
       expect(root.querySelector('#offline-heading')?.textContent).toContain('Offline (1)');
@@ -301,7 +346,7 @@ describe('RoomPage', () => {
       expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Ada is offline');
 
       hubs.last().emit('presenceChanged', { participantId: 'p-1', isConnected: true, at: 'y' });
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
       expect(root.querySelector('#offline-heading')).toBeNull();
@@ -314,7 +359,7 @@ describe('RoomPage', () => {
       hubs
         .last()
         .emit('snapshot', roomWith([person('p-1', 'Ada', true), person('p-2', 'Grace', true)]));
-      await settle(fixture);
+      await settleView();
 
       expect(text(fixture)).not.toContain('Nobody is connected');
       expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
@@ -324,15 +369,15 @@ describe('RoomPage', () => {
       await openLive();
 
       hubs.last().dropAndRetry();
-      await settle(fixture);
+      await settleView();
       expect(text(fixture)).toContain('Trying to reconnect');
 
       hubs.last().giveUp();
-      await settle(fixture);
+      await settleView();
       expect(text(fixture)).toContain('will not update');
 
       click(root, '.live-status button');
-      await settle(fixture);
+      await settleView();
 
       expect(hubs.created).toHaveLength(2);
       expect(text(fixture)).toContain('Live');
@@ -368,7 +413,7 @@ describe('RoomPage', () => {
       http
         .expectOne('/api/rooms/ABC234')
         .flush({ ...snapshot, participants: everyone, ...overrides });
-      await settle(fixture);
+      await settleView();
     }
 
     const buttonFor = (card: string): HTMLButtonElement =>
@@ -384,7 +429,7 @@ describe('RoomPage', () => {
       expect(request.request.method).toBe('POST');
       expect(request.request.body).toEqual({ card: 'M' });
       request.flush(null, { status: 204, statusText: 'No Content' });
-      await settle(fixture);
+      await settleView();
 
       expect(buttonFor('M').getAttribute('aria-pressed')).toBe('true');
       expect(buttonFor('L').getAttribute('aria-pressed')).toBe('false');
@@ -397,7 +442,7 @@ describe('RoomPage', () => {
       expect(text(fixture)).toContain('0 of 2 have voted');
 
       hubs.last().emit('voteCast', { participantId: 'p-1', storyId: 's-1', round: 1 });
-      await settle(fixture);
+      await settleView();
 
       expect(text(fixture)).toContain('1 of 2 have voted');
       const rows = [...root.querySelectorAll('.votes li')].map((li) => li.textContent);
@@ -437,7 +482,7 @@ describe('RoomPage', () => {
         },
         finalEstimate: null,
       });
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('button.primary')).toBeNull();
       expect(root.querySelector('.deck')).toBeNull();
@@ -474,7 +519,7 @@ describe('RoomPage', () => {
         },
         finalEstimate: null,
       });
-      await settle(fixture);
+      await settleView();
 
       expect([...root.querySelectorAll('.vote-card')].map((c) => c.textContent)).toEqual([
         'S',
@@ -494,7 +539,7 @@ describe('RoomPage', () => {
         you: { ...snapshot.you, role: 'Observer' },
         participants: everyone,
       });
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('.deck')).toBeNull();
       expect(text(fixture)).toContain('You are observing');
@@ -536,7 +581,7 @@ describe('RoomPage', () => {
       const request = http.expectOne('/api/rooms/ABC234/revote');
       expect(request.request.method).toBe('POST');
       request.flush({ storyId: 's-1', round: 2 });
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('.deck')).not.toBeNull();
       expect(root.querySelector('.vote-card')).toBeNull();
@@ -580,7 +625,7 @@ describe('RoomPage', () => {
           { title: 'Conflict', detail: 'Voting on this story has finished.' },
           { status: 409, statusText: 'Conflict' },
         );
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('.alert')?.textContent).toContain(
         'Voting on this story has finished',
@@ -608,7 +653,7 @@ describe('RoomPage', () => {
         ...snapshot,
         you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
       });
-      await settle(fixture);
+      await settleView();
 
       expect(root.querySelector('app-deck-picker')).not.toBeNull();
       expect(text(fixture)).toContain('blocked once anyone has voted');
@@ -624,16 +669,16 @@ describe('RoomPage', () => {
           person('p-2', 'Grace', true),
         ],
       });
-      await settle(fixture);
+      await settleView();
       expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(false);
 
       hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
-      await settle(fixture);
+      await settleView();
       expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(true);
       expect(root.querySelector('.deck-locked')?.textContent).toContain('once anyone has voted');
 
       hubs.last().emit('roundReset', { storyId: 's-1', round: 2 });
-      await settle(fixture);
+      await settleView();
       expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(false);
       expect(root.querySelector('.deck-locked')).toBeNull();
     });

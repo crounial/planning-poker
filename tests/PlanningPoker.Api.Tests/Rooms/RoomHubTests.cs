@@ -447,7 +447,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     /// <summary>Collects every server push so a test can wait for one, or check that none arrived.</summary>
     private sealed class Events : IDisposable
     {
-        private static readonly string[] _names = ["Snapshot", "ParticipantJoined", "PresenceChanged", "VoteCast", "Revealed", "RoundReset", "DeckChanged", "StoriesChanged", "TimerChanged", "TimerExpired"];
+        private static readonly string[] _names = ["Snapshot", "ParticipantJoined", "PresenceChanged", "VoteCast", "Revealed", "RoundReset", "DeckChanged", "StoriesChanged", "TimerChanged", "TimerExpired", "RoomClosed"];
 
         private readonly Channel<(string Name, object Payload)> _channel = Channel.CreateUnbounded<(string, object)>();
         private readonly List<IDisposable> _subscriptions = [];
@@ -466,6 +466,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
             _subscriptions.Add(connection.On<StoriesChangedEvent>("StoriesChanged", p => Add("StoriesChanged", p)));
             _subscriptions.Add(connection.On<TimerChangedEvent>("TimerChanged", p => Add("TimerChanged", p)));
             _subscriptions.Add(connection.On<TimerChangedEvent>("TimerExpired", p => Add("TimerExpired", p)));
+            _subscriptions.Add(connection.On<RoomClosedEvent>("RoomClosed", p => Add("RoomClosed", p)));
             _subscriptions.Add(connection.On<JsonElement>("VoteCast", p =>
             {
                 // Keep the exact JSON as well as the typed event, so a test can check what is on the wire.

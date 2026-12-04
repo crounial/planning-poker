@@ -46,7 +46,9 @@ test('two people estimate a story: votes stay hidden until the facilitator revea
     await grace.page.goto(`/r/${code}`);
     await grace.page.getByLabel('Your name').fill('Grace');
     await grace.page.getByRole('button', { name: 'Join room' }).click();
-    await expect(grace.page.getByRole('heading', { name: 'Story 1' })).toBeVisible();
+    await expect(
+      grace.page.locator('app-board').getByRole('heading', { name: 'Story 1' }),
+    ).toBeVisible();
     await expect(grace.page.getByText('Live: changes appear here')).toBeVisible();
 
     // Both appear for each other in real time.
@@ -115,7 +117,9 @@ test('a vote survives a refresh, and stays private to its owner', async ({ brows
     await grace.page.goto(`/r/${code}`);
     await grace.page.getByLabel('Your name').fill('Grace');
     await grace.page.getByRole('button', { name: 'Join room' }).click();
-    await expect(grace.page.getByRole('heading', { name: 'Story 1' })).toBeVisible();
+    await expect(
+      grace.page.locator('app-board').getByRole('heading', { name: 'Story 1' }),
+    ).toBeVisible();
 
     await grace.page.getByRole('button', { name: '13', exact: true }).click();
     await expect(ada.page.getByText('1 of 2 have voted')).toBeVisible();

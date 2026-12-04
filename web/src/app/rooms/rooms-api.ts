@@ -1,7 +1,7 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, catchError, throwError } from 'rxjs';
-import { toApiError } from './api-error';
+import { Observable, catchError, map, throwError } from 'rxjs';
+import { ApiError, toApiError } from './api-error';
 import {
   ChangeDeckRequest,
   CreateRoomRequest,
@@ -14,6 +14,8 @@ import {
   RoundReset,
   StoriesChangedEvent,
   StoryDraftRequest,
+  RoomClosedEvent,
+  RoomHistory,
   TimerChangedEvent,
 } from './models';
 
@@ -135,6 +137,84 @@ export class RoomsApi {
       .post<TimerChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/timer/reset`, {})
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
+
+  getHistory(code: string): Observable<RoomHistory> {
+    return this.http
+      .get<RoomHistory>(`/api/rooms/${encodeURIComponent(code)}/history`)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Downloads the session as CSV or JSON. Facilitator only. */
+  exportRoom(code: string, format: 'csv' | 'json'): Observable<ExportedFile> {
+    const extension = format;
+    return this.http
+      .get(`/api/rooms/${encodeURIComponent(code)}/export.${extension}`, {
+        observe: 'response',
+        responseType: 'blob',
+      })
+      .pipe(
+        map((response) => toExportedFile(response, `planning-poker-${code}.${extension}`)),
+        catchError((error: unknown) => throwError(() => toApiError(blobError(error)))),
+      );
+  }
+
+  /** Closes the room. History and exports stay available. Facilitator only. */
+  closeRoom(code: string): Observable<RoomClosedEvent> {
+    return this.http
+      .post<RoomClosedEvent>(`/api/rooms/${encodeURIComponent(code)}/close`, {})
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+}
+
+export interface ExportedFile {
+  blob: Blob;
+  fileName: string;
+}
+
+/** Picks a filename from Content-Disposition, or `fallback` when the header is missing. */
+export function fileNameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) {
+    return fallback;
+  }
+
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (encoded) {
+    return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ''));
+  }
+
+  const basic = /filename=(?:"([^"]+)"|([^;]+))/i.exec(header);
+  if (basic) {
+    return (basic[1] ?? basic[2]).trim();
+  }
+
+  return fallback;
+}
+
+function toExportedFile(response: HttpResponse<Blob>, fallback: string): ExportedFile {
+  const blob = response.body;
+  if (blob === null) {
+    throw new ApiError(-1, 'The export was empty', 'The server sent no file.');
+  }
+
+  return {
+    blob,
+    fileName: fileNameFromDisposition(response.headers.get('Content-Disposition'), fallback),
+  };
+}
+
+function blobError(error: unknown): unknown {
+  if (error instanceof HttpErrorResponse && error.error instanceof Blob) {
+    return new HttpErrorResponse({
+      status: error.status,
+      statusText: error.statusText,
+      url: error.url ?? undefined,
+      error: {
+        title: error.status === 403 ? 'Only the facilitator can export' : 'The request failed',
+      },
+    });
+  }
+
+  return error;
 }
 
 /** Codes are shown upper-case without look-alike characters; accept any case and stray spaces. */

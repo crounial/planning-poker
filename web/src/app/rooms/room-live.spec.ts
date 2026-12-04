@@ -352,6 +352,19 @@ describe('RoomLive', () => {
       expect(live.snapshot()).toBe(first);
     });
 
+    it('marks the room closed and ignores a repeat', () => {
+      live.start('ABC234', voting);
+      const change = { closedAt: '2026-12-04T06:00:00+00:00' };
+
+      hubs.last().emit('roomClosed', change);
+      expect(live.snapshot()?.room.status).toBe('Closed');
+      expect(live.snapshot()?.room.closedAt).toBe('2026-12-04T06:00:00+00:00');
+      expect(live.announcement()).toBe('The room was closed');
+      const first = live.snapshot();
+      live.applyRoomClosed(change);
+      expect(live.snapshot()).toBe(first);
+    });
+
     it('updates the cards when the deck changes, and ignores a repeat', () => {
       live.start('ABC234', voting);
       const change = {

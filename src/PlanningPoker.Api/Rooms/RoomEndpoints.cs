@@ -46,6 +46,12 @@ internal static class RoomEndpoints
                 "Refused while votes are in, or while a revealed result is showing (those cards have to stay valid). "
                 + "Allowed before the first vote, or after a re-vote and before anyone votes again.");
 
+        group.MapPost("/{code}/close", CloseRoomAsync)
+            .WithName("CloseRoom")
+            .WithSummary("Close the room (facilitator only).")
+            .WithDescription(
+                "No further votes or changes are accepted. History stays readable and the facilitator can still export.");
+
         return app;
     }
 
@@ -185,6 +191,41 @@ internal static class RoomEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             default:
                 throw new InvalidOperationException($"Unhandled deck-change status {outcome.Status}.");
+        }
+    }
+
+    private static async Task<Results<Ok<RoomClosedEvent>, ProblemHttpResult>> CloseRoomAsync(
+        string code,
+        RoomService rooms,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var outcome = await rooms.CloseAsync(room, participant, cancellationToken);
+        switch (outcome.Status)
+        {
+            case CloseRoomStatus.Closed:
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).RoomClosed(outcome.Change!);
+                return TypedResults.Ok(outcome.Change!);
+            case CloseRoomStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can close the room",
+                    detail: "Ask the facilitator if this room should be closed.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case CloseRoomStatus.AlreadyClosed:
+                return TypedResults.Problem(
+                    title: "This room is already closed",
+                    detail: "History stays readable and the facilitator can still export the results.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled close status {outcome.Status}.");
         }
     }
 }

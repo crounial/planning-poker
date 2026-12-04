@@ -572,6 +572,10 @@ public sealed class RoomsApiTests(SqlServerFixture sql)
         Assert.True(paths.GetProperty("/api/rooms/{code}/timer/start").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/api/rooms/{code}/timer/pause").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/api/rooms/{code}/timer/reset").TryGetProperty("post", out _));
+        Assert.True(paths.GetProperty("/api/rooms/{code}/history").TryGetProperty("get", out _));
+        Assert.True(paths.GetProperty("/api/rooms/{code}/export.json").TryGetProperty("get", out _));
+        Assert.True(paths.GetProperty("/api/rooms/{code}/export.csv").TryGetProperty("get", out _));
+        Assert.True(paths.GetProperty("/api/rooms/{code}/close").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/api/health").TryGetProperty("get", out _));
     }
 

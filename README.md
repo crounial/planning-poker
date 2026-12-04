@@ -2,7 +2,7 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 10 of 12 (re-vote and timer). A facilitator creates a room; others join as a voter or an
+**Status:** chunk 11 of 12 (history and export). A facilitator creates a room; others join as a voter or an
 observer. Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit,
 reorder, skip, and select the current story, and the board follows that story. A new room still starts with
 "Story 1". Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can
@@ -10,9 +10,10 @@ carry optional numeric values, for example `S=1`). The facilitator can change th
 or after a re-vote and before the first vote of the new round; a change is blocked once anyone has voted, or
 while a result is showing. Votes stay hidden until the facilitator reveals them. After a reveal, the facilitator
 can start a new round on the same story; earlier votes stay in the history. The facilitator can start, pause, or
-reset a countdown; when it ends the room is notified, but the cards are not revealed. Observers watch but cannot
-vote. Exports come in a later chunk. The design, data model, hosting estimates, and the chunk list are in
-[`docs/plan.md`](docs/plan.md).
+reset a countdown; when it ends the room is notified, but the cards are not revealed. Everyone can read the
+in-room history of stories and rounds. The facilitator can download a CSV or JSON export, and can close the
+room; history and exports stay available after close. Results are kept indefinitely. Observers watch but cannot
+vote. The design, data model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
@@ -241,7 +242,7 @@ How identity works (there are no accounts):
 ## Voting API
 
 Chunk 6 adds voting, chunk 7 adds re-vote plus a facilitator-only deck change, chunk 9 adds the story
-list, and chunk 10 adds a room countdown. A new room starts with one story, "Story 1", already open for
+list, chunk 10 adds a room countdown, and chunk 11 adds history, CSV/JSON export, and closing a room. A new room starts with one story, "Story 1", already open for
 votes. These endpoints need the participant token (cookie or `Authorization: Bearer`), like
 `GET /api/rooms/{code}`.
 
@@ -266,22 +267,31 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
 # Ada starts a 60-second countdown (pause and reset are the same shape)
 Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/timer/start" -ContentType 'application/json' `
   -Body '{"seconds":60}' -WebSession $ada
+
+# Anyone in the room can read history; only Ada can export or close the room
+Invoke-RestMethod -Uri "http://localhost:5080/api/rooms/$($room.code)/history" -WebSession $grace
+Invoke-WebRequest -Uri "http://localhost:5080/api/rooms/$($room.code)/export.csv" -WebSession $ada -OutFile "planning-poker-$($room.code).csv"
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/close" -WebSession $ada
 ```
 
-| Endpoint                                     | Purpose                                                 | Success | Errors                                                                                      |
-| -------------------------------------------- | ------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- |
-| `POST /api/rooms/{code}/votes`               | Cast or replace your card for the current round         | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed    |
-| `POST /api/rooms/{code}/reveal`              | Reveal the round (facilitator only)                     | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed       |
-| `POST /api/rooms/{code}/revote`              | Start a new round on the same story (facilitator only)  | 200     | 401, 403 not the facilitator, 404, 409 still hidden, no revealed story, or room closed      |
-| `PUT /api/rooms/{code}/deck`                 | Change the room's card deck (facilitator only)          | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 votes in / result showing, or closed |
-| `POST /api/rooms/{code}/stories`             | Add a pending story (facilitator only)                  | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 closed                               |
-| `PATCH /api/rooms/{code}/stories/{id}`       | Edit title and description (facilitator only)           | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
-| `PUT /api/rooms/{code}/stories/order`        | Set the display order of every story (facilitator only) | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
-| `POST /api/rooms/{code}/stories/{id}/select` | Make a story current (facilitator only)                 | 200     | 401, 403, 404, 409 votes in on the current story, or closed                                 |
-| `POST /api/rooms/{code}/stories/{id}/skip`   | Skip a story (facilitator only)                         | 200     | 401, 403, 404, 409 already revealed, or closed                                              |
-| `POST /api/rooms/{code}/timer/start`         | Start or resume the countdown (facilitator only)        | 200     | 400 duration required or out of range, 401, 403, 404, 409 closed                            |
-| `POST /api/rooms/{code}/timer/pause`         | Pause a running countdown (facilitator only)            | 200     | 401, 403, 404, 409 not running or closed                                                    |
-| `POST /api/rooms/{code}/timer/reset`         | Stop the countdown and restore the default (facilitator only) | 200 | 401, 403, 404, 409 closed                                                                   |
+| Endpoint                                     | Purpose                                                       | Success | Errors                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- |
+| `POST /api/rooms/{code}/votes`               | Cast or replace your card for the current round               | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed    |
+| `POST /api/rooms/{code}/reveal`              | Reveal the round (facilitator only)                           | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed       |
+| `POST /api/rooms/{code}/revote`              | Start a new round on the same story (facilitator only)        | 200     | 401, 403 not the facilitator, 404, 409 still hidden, no revealed story, or room closed      |
+| `PUT /api/rooms/{code}/deck`                 | Change the room's card deck (facilitator only)                | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 votes in / result showing, or closed |
+| `POST /api/rooms/{code}/stories`             | Add a pending story (facilitator only)                        | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 closed                               |
+| `PATCH /api/rooms/{code}/stories/{id}`       | Edit title and description (facilitator only)                 | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
+| `PUT /api/rooms/{code}/stories/order`        | Set the display order of every story (facilitator only)       | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
+| `POST /api/rooms/{code}/stories/{id}/select` | Make a story current (facilitator only)                       | 200     | 401, 403, 404, 409 votes in on the current story, or closed                                 |
+| `POST /api/rooms/{code}/stories/{id}/skip`   | Skip a story (facilitator only)                               | 200     | 401, 403, 404, 409 already revealed, or closed                                              |
+| `POST /api/rooms/{code}/timer/start`         | Start or resume the countdown (facilitator only)              | 200     | 400 duration required or out of range, 401, 403, 404, 409 closed                            |
+| `POST /api/rooms/{code}/timer/pause`         | Pause a running countdown (facilitator only)                  | 200     | 401, 403, 404, 409 not running or closed                                                    |
+| `POST /api/rooms/{code}/timer/reset`         | Stop the countdown and restore the default (facilitator only) | 200     | 401, 403, 404, 409 closed                                                                   |
+| `GET /api/rooms/{code}/history`              | Story and round history (any participant)                     | 200     | 401, 404                                                                                    |
+| `GET /api/rooms/{code}/export.json`          | JSON export of that history (facilitator only)                | 200     | 401, 403 not the facilitator, 404                                                           |
+| `GET /api/rooms/{code}/export.csv`           | CSV export of that history (facilitator only)                 | 200     | 401, 403 not the facilitator, 404                                                           |
+| `POST /api/rooms/{code}/close`               | Close the room (facilitator only)                             | 200     | 401, 403 not the facilitator, 404, 409 already closed                                       |
 
 - **Hidden until the reveal:** the snapshot and the hub never contain another person's card while a round is
   open. They carry `hasVoted` per participant, and `you.vote` holds only the caller's own card. Everyone gets the
@@ -317,10 +327,21 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
   (`timerChanged`, and `timerExpired` when it reaches zero). Expiry notifies the room only — it does not reveal
   the cards. A reveal, a re-vote, or moving the board to another story clears a running countdown. The snapshot
   includes `timer` (status, remaining seconds, and, when running, `endsAt`) so a late joiner can keep time.
+- **History and export:** `GET /history` is for every participant. It lists every story and every voting
+  round, including earlier re-vote rounds. Cards stay hidden until that round has been revealed — the same
+  rule applies to the facilitator's CSV and JSON downloads, because those files may be shared. Closed rooms
+  stay readable and exportable; nothing is deleted automatically. Results are kept indefinitely (no retention
+  window and no purge job). CSV is UTF-8 with a BOM and CRLF line endings (Excel on Windows). Cells whose first
+  non-whitespace character is `=`, `+`, `-`, `@`, a tab, CR, LF, or `|` are prefixed with a single quote so a
+  spreadsheet does not treat them as formulas. The files are named `planning-poker-{code}.csv` or `.json` and
+  are `Cache-Control: no-store`.
+- **Closing a room:** `POST /close` is facilitator-only. It marks the room closed, clears a running timer, and
+  notifies everyone (`roomClosed`). New votes, story edits, and a second close are refused (409). History and
+  exports still work.
 - **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, change the deck, manage
-  stories, and control the timer. A **voter** may only vote. An **observer** may watch the board (including the
-  revealed result and the countdown) but cannot vote or change anything. The UI hides the controls a role cannot
-  use.
+  stories, control the timer, export, and close the room. A **voter** may only vote. An **observer** may watch
+  the board (including the revealed result, the countdown, and the history) but cannot vote or change anything.
+  The UI hides the controls a role cannot use.
 
 ## Live updates (SignalR)
 
@@ -340,6 +361,7 @@ commands stay on REST.
 | `storiesChanged`         | To the room when the backlog or the current story changes: stories, current id, result    |
 | `timerChanged`           | To the room when the countdown starts, pauses, resumes, or resets                         |
 | `timerExpired`           | To the room when the countdown reaches zero (notify only; the cards stay hidden)          |
+| `roomClosed`             | To the room when the facilitator closes the room                                          |
 
 - **Who may connect:** only participants of that room, with the same token REST uses: the `pp_<code>` HTTP-only
   cookie (browsers) or `Authorization: Bearer <token>`. Anyone else gets `401` from the hub's negotiate request.
@@ -400,7 +422,7 @@ Directory.Packages.props            central NuGet package versions
 .editorconfig / .gitattributes      code style and line endings (LF; .sln stays CRLF)
 compose.yaml                         local SQL Server 2025 (loopback only; Podman or Docker)
 src/PlanningPoker.Api               ASP.NET Core API: /api/health, rooms (Rooms/), voting (Voting/), the SignalR hub (Realtime/)
-src/PlanningPoker.Domain            entities and enums, role permissions, join codes, token and passphrase hashing, decks and vote statistics (Voting/)
+src/PlanningPoker.Domain            entities and enums, role permissions, join codes, token and passphrase hashing, decks and vote statistics (Voting/), CSV formula guards (Export/)
 src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migrations
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
 tests/PlanningPoker.Api.Tests       xUnit v3: WebApplicationFactory and Testcontainers SQL Server tests
@@ -415,6 +437,7 @@ web/src/app/board                   the estimation board: cards, who has voted, 
 web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt, custom)
 web/src/app/story-list              room backlog: add, edit, reorder, skip, select current
 web/src/app/round-timer             room countdown: start, pause, reset; expiry notice only
+web/src/app/room-history            in-room history, CSV/JSON download, and close-room
 web/src/app/rooms                   API client, models, error mapping, in-memory session store,
                                     SignalR wrapper (room-hub) and live room state (room-live)
 web/e2e, web/playwright.config.ts   Playwright browser tests

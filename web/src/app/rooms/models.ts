@@ -177,3 +177,54 @@ export interface ChangeDeckRequest {
   deckKind: DeckKind;
   customDeck?: string[];
 }
+
+export interface RoomClosedEvent {
+  closedAt: string;
+}
+
+export interface RoomHistory {
+  room: HistoryRoomInfo;
+  stories: HistoryStory[];
+}
+
+export interface HistoryRoomInfo {
+  code: string;
+  name: string;
+  deckKind: DeckKind;
+  customDeck: string[] | null;
+  cards: string[];
+  status: RoomStatus;
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export interface HistoryStory {
+  id: string;
+  title: string;
+  description: string | null;
+  status: StoryStatus;
+  sortOrder: number;
+  currentRound: number;
+  finalEstimate: string | null;
+  createdAt: string;
+  estimatedAt: string | null;
+  rounds: HistoryRound[];
+}
+
+export interface HistoryRound {
+  round: number;
+  revealed: boolean;
+  revealedAt: string | null;
+  finalEstimate: string | null;
+  stats: VoteStats | null;
+  votes: HistoryVote[];
+}
+
+export interface HistoryVote {
+  participantId: string;
+  displayName: string;
+  role: ParticipantRole;
+  /** Null until this round has been revealed. */
+  card: string | null;
+  submittedAt: string;
+}

@@ -7,6 +7,7 @@ import {
   RoomSnapshot,
   RoundReset,
   StoriesChangedEvent,
+  RoomClosedEvent,
   TimerChangedEvent,
   TimerInfo,
   VoteCastEvent,
@@ -32,7 +33,7 @@ function byJoinOrder(a: ParticipantInfo, b: ParticipantInfo): number {
  * The page starts it with the snapshot it already loaded over REST, so there is something to show at once.
  * The server then pushes a fresh `snapshot` for this participant as soon as the connection opens (and again
  * after every automatic reconnect), and small `participantJoined` / `presenceChanged` / `voteCast` / `revealed`
- * / `roundReset` / `deckChanged` / `storiesChanged` / `timerChanged` / `timerExpired` events after that. `voteCast` carries who voted, never the card.
+ * / `roundReset` / `deckChanged` / `storiesChanged` / `timerChanged` / `timerExpired` / `roomClosed` events after that. `voteCast` carries who voted, never the card.
  */
 @Injectable()
 export class RoomLive implements OnDestroy {
@@ -188,6 +189,20 @@ export class RoomLive implements OnDestroy {
     );
   }
 
+  /** Marks the room closed (from the hub or from the close call's own response). */
+  applyRoomClosed(change: RoomClosedEvent): void {
+    const snapshot = this.state();
+    if (snapshot === null || snapshot.room.status === 'Closed') {
+      return;
+    }
+
+    this.state.set({
+      ...snapshot,
+      room: { ...snapshot.room, status: 'Closed', closedAt: change.closedAt },
+    });
+    this.note.set('The room was closed');
+  }
+
   /** Applies a deck change from the hub or from the change-deck call's own response. */
   applyDeckChanged(change: DeckChangedEvent): void {
     const snapshot = this.state();
@@ -280,6 +295,11 @@ export class RoomLive implements OnDestroy {
     connection.on('timerExpired', (...args) => {
       if (typeof args[0] === 'object' && args[0] !== null) {
         this.applyTimerChanged(args[0] as TimerChangedEvent, true);
+      }
+    });
+    connection.on('roomClosed', (...args) => {
+      if (typeof args[0] === 'object' && args[0] !== null) {
+        this.applyRoomClosed(args[0] as RoomClosedEvent);
       }
     });
     connection.onreconnecting(() => {

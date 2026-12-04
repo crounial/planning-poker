@@ -13,6 +13,7 @@ builder.Services.AddScoped<RoomService>();
 builder.Services.AddScoped<VoteService>();
 builder.Services.AddScoped<StoryService>();
 builder.Services.AddScoped<TimerService>();
+builder.Services.AddScoped<HistoryService>();
 builder.Services.AddHostedService<TimerExpiryWorker>();
 builder.Services.AddProblemDetails();
 
@@ -55,6 +56,7 @@ app.MapRoomEndpoints();
 app.MapVoteEndpoints();
 app.MapStoryEndpoints();
 app.MapTimerEndpoints();
+app.MapHistoryEndpoints();
 app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
 
 await app.RunAsync();

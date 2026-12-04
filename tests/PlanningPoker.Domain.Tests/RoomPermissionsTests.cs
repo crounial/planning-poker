@@ -17,7 +17,7 @@ public sealed class RoomPermissionsTests
     [InlineData(ParticipantRole.Facilitator, true)]
     [InlineData(ParticipantRole.Voter, false)]
     [InlineData(ParticipantRole.Observer, false)]
-    public void Only_the_facilitator_may_reveal_revote_change_the_deck_manage_stories_or_control_the_timer(
+    public void Only_the_facilitator_may_reveal_revote_change_the_deck_manage_stories_control_the_timer_export_or_close(
         ParticipantRole role, bool allowed)
     {
         Assert.Equal(allowed, RoomPermissions.CanReveal(role));
@@ -25,5 +25,7 @@ public sealed class RoomPermissionsTests
         Assert.Equal(allowed, RoomPermissions.CanChangeDeck(role));
         Assert.Equal(allowed, RoomPermissions.CanManageStories(role));
         Assert.Equal(allowed, RoomPermissions.CanControlTimer(role));
+        Assert.Equal(allowed, RoomPermissions.CanExport(role));
+        Assert.Equal(allowed, RoomPermissions.CanClose(role));
     }
 }

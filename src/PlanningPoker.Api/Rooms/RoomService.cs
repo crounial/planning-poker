@@ -29,6 +29,15 @@ internal enum ChangeDeckStatus
 
 internal sealed record ChangeDeckOutcome(ChangeDeckStatus Status, DeckChangedEvent? Change = null);
 
+internal enum CloseRoomStatus
+{
+    Closed,
+    NotFacilitator,
+    AlreadyClosed,
+}
+
+internal sealed record CloseRoomOutcome(CloseRoomStatus Status, RoomClosedEvent? Change = null);
+
 internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
 {
     public const string DefaultStoryTitle = "Story 1";
@@ -385,5 +394,34 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             ? await BuildResultAsync(room, current, cancellationToken)
             : null;
         return new StoriesChangedEvent(stories, current?.Id, result);
+    }
+
+    public async Task<CloseRoomOutcome> CloseAsync(
+        Room room,
+        Participant participant,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (!RoomPermissions.CanClose(participant.Role))
+        {
+            return new CloseRoomOutcome(CloseRoomStatus.NotFacilitator);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var tracked = await StoryRowLock.RoomAsync(db, room.Id, cancellationToken);
+        if (tracked.Status == RoomStatus.Closed)
+        {
+            return new CloseRoomOutcome(CloseRoomStatus.AlreadyClosed);
+        }
+
+        var now = clock.GetUtcNow();
+        tracked.Status = RoomStatus.Closed;
+        tracked.ClosedAt = now;
+        RoomTimer.Clear(tracked);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new CloseRoomOutcome(CloseRoomStatus.Closed, new RoomClosedEvent(now));
     }
 }

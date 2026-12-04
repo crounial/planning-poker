@@ -93,6 +93,8 @@
 
         <app-board [snapshot]="snapshot" />
 
+        <app-room-history [snapshot]="snapshot" />
+
         <section aria-labelledby="participants-heading">
           <h2 id="participants-heading">Online ({{ online().length }})</h2>
           <ul class="participants">
@@ -131,7 +133,7 @@
 
         <p class="hint read-only-note">
           Joining, leaving, going offline, votes, the story list, and the timer show up live.
-          Exports come in a later version.
+          History and exports stay available after the room is closed.
         </p>
       </article>
     }

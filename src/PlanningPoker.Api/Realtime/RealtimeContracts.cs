@@ -5,7 +5,7 @@ namespace PlanningPoker.Api.Realtime;
 /// <summary>
 /// Messages the server pushes to browsers connected to <c>/hubs/room</c>. The method names are the SignalR
 /// event names; the TypeScript and .NET clients match them case-insensitively (<c>snapshot</c>,
-/// <c>participantJoined</c>, <c>presenceChanged</c>, <c>voteCast</c>, <c>revealed</c>, <c>roundReset</c>, <c>deckChanged</c>, <c>storiesChanged</c>, <c>timerChanged</c>, <c>timerExpired</c>).
+/// <c>participantJoined</c>, <c>presenceChanged</c>, <c>voteCast</c>, <c>revealed</c>, <c>roundReset</c>, <c>deckChanged</c>, <c>storiesChanged</c>, <c>timerChanged</c>, <c>timerExpired</c>, <c>roomClosed</c>).
 /// </summary>
 public interface IRoomClient
 {
@@ -38,6 +38,9 @@ public interface IRoomClient
 
     /// <summary>The countdown reached zero. The room is notified; the cards are not revealed.</summary>
     Task TimerExpired(TimerChangedEvent change);
+
+    /// <summary>The facilitator closed the room. History and exports stay available.</summary>
+    Task RoomClosed(RoomClosedEvent change);
 }
 
 /// <param name="ParticipantId">The participant whose presence changed.</param>

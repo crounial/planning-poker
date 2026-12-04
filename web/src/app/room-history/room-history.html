@@ -1,0 +1,116 @@
+<section class="room-history" aria-labelledby="history-heading">
+  <h2 id="history-heading">History</h2>
+  <p class="hint">
+    Every story and every voting round stays here, including after a re-vote. Results are kept
+    indefinitely. Cards stay hidden until that round has been revealed.
+  </p>
+
+  @if (isFacilitator()) {
+    <div class="history-actions">
+      <button type="button" class="secondary" [disabled]="busy()" (click)="export('csv')">
+        Download CSV
+      </button>
+      <button type="button" class="secondary" [disabled]="busy()" (click)="export('json')">
+        Download JSON
+      </button>
+      @if (isOpen()) {
+        <button type="button" class="secondary" [disabled]="busy()" (click)="close()">
+          Close room
+        </button>
+      }
+    </div>
+    @if (isOpen()) {
+      <p class="hint">
+        Closing the room stops new votes and changes. You can still read this history and download
+        an export.
+      </p>
+    }
+  }
+
+  @if (problem().length > 0) {
+    <div class="form-error" role="alert">
+      @for (line of problem(); track line) {
+        <p>{{ line }}</p>
+      }
+    </div>
+  }
+
+  @if (history.isLoading()) {
+    <p class="hint" role="status">Loading history…</p>
+  } @else if (loadError().length > 0) {
+    <div class="form-error" role="alert">
+      @for (line of loadError(); track line) {
+        <p>{{ line }}</p>
+      }
+    </div>
+  } @else if (history.value(); as data) {
+    @if (data.room.closedAt) {
+      <p class="hint" role="status">
+        This room was closed
+        <time [attr.datetime]="data.room.closedAt">{{ data.room.closedAt | date: 'medium' }}</time>.
+      </p>
+    }
+
+    <ol class="history-stories">
+      @for (story of data.stories; track story.id) {
+        <li>
+          <div class="history-story-head">
+            <h3 class="history-story-title">{{ story.title }}</h3>
+            <span class="role">{{ story.status }}</span>
+            @if (story.finalEstimate) {
+              <span class="history-estimate">Estimate: {{ story.finalEstimate }}</span>
+            }
+          </div>
+          @if (story.description) {
+            <p class="story-description">{{ story.description }}</p>
+          }
+
+          @for (round of story.rounds; track round.round) {
+            <section class="history-round" [attr.aria-label]="'Round ' + round.round">
+              <h4>Round {{ round.round }}</h4>
+              @if (round.revealed) {
+                @if (round.finalEstimate) {
+                  <p>Agreed: {{ round.finalEstimate }}</p>
+                }
+                @if (round.stats; as stats) {
+                  <p>
+                    {{ stats.count }} {{ stats.count === 1 ? 'vote' : 'votes' }}
+                    @if (stats.average !== null) {
+                      · average {{ stats.average }} · median {{ stats.median }}
+                    }
+                    ·
+                    {{
+                      stats.consensus === 'Full'
+                        ? 'full agreement'
+                        : stats.consensus === 'Near'
+                          ? 'near agreement'
+                          : 'no agreement'
+                    }}
+                  </p>
+                }
+                <ul class="history-votes">
+                  @for (vote of round.votes; track vote.participantId) {
+                    <li>
+                      <span>{{ vote.displayName }}</span>
+                      <strong>{{ vote.card }}</strong>
+                    </li>
+                  }
+                </ul>
+              } @else {
+                <p class="hint">
+                  @if (round.votes.length === 0) {
+                    No votes yet. Cards stay hidden until this round is revealed.
+                  } @else {
+                    {{ round.votes.length }}
+                    {{ round.votes.length === 1 ? 'person has' : 'people have' }}
+                    voted. Cards stay hidden until this round is revealed.
+                  }
+                </p>
+              }
+            </section>
+          }
+        </li>
+      }
+    </ol>
+  }
+</section>

@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { session, snapshot } from '../../testing/test-helpers';
 import { ApiError } from './api-error';
-import { RoomsApi, normalizeCode } from './rooms-api';
+import { RoomsApi, fileNameFromDisposition, normalizeCode } from './rooms-api';
 
 describe('RoomsApi', () => {
   let api: RoomsApi;
@@ -202,6 +202,53 @@ describe('RoomsApi', () => {
     request.flush({ stories: snapshot.stories, currentStoryId: 's-2', result: null });
 
     expect((await done).currentStoryId).toBe('s-2');
+  });
+
+  it('loads history with GET /api/rooms/{code}/history', async () => {
+    const done = firstValueFrom(api.getHistory('ABC234'));
+
+    const request = http.expectOne('/api/rooms/ABC234/history');
+    expect(request.request.method).toBe('GET');
+    request.flush({
+      room: { ...snapshot.room, cards: snapshot.room.cards },
+      stories: [],
+    });
+
+    expect((await done).stories).toEqual([]);
+  });
+
+  it('downloads the CSV export', async () => {
+    const done = firstValueFrom(api.exportRoom('ABC234', 'csv'));
+
+    const request = http.expectOne('/api/rooms/ABC234/export.csv');
+    expect(request.request.method).toBe('GET');
+    request.flush(new Blob(['RoomCode\r\nABC234\r\n']), {
+      headers: { 'Content-Disposition': 'attachment; filename=planning-poker-ABC234.csv' },
+    });
+
+    const file = await done;
+    expect(file.fileName).toBe('planning-poker-ABC234.csv');
+    expect(await file.blob.text()).toContain('ABC234');
+  });
+
+  it('closes the room with POST /api/rooms/{code}/close', async () => {
+    const done = firstValueFrom(api.closeRoom('ABC234'));
+
+    const request = http.expectOne('/api/rooms/ABC234/close');
+    expect(request.request.method).toBe('POST');
+    request.flush({ closedAt: '2026-12-04T06:00:00+00:00' });
+
+    expect((await done).closedAt).toBe('2026-12-04T06:00:00+00:00');
+  });
+});
+
+describe('fileNameFromDisposition', () => {
+  it('reads a quoted or unquoted filename, and falls back when the header is missing', () => {
+    expect(fileNameFromDisposition('attachment; filename=planning-poker-ABC234.csv', 'x')).toBe(
+      'planning-poker-ABC234.csv',
+    );
+    expect(fileNameFromDisposition('attachment; filename="plan.csv"', 'x')).toBe('plan.csv');
+    expect(fileNameFromDisposition(null, 'fallback.json')).toBe('fallback.json');
   });
 });
 

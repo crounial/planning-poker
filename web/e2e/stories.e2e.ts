@@ -46,10 +46,12 @@ test('the facilitator can add two stories and the room estimates both', async ({
 
     await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
     await ada.page.getByRole('button', { name: 'Add story' }).click();
-    await expect(ada.page.getByText('Login page')).toBeVisible();
-    await expect(grace.page.getByText('Login page')).toBeVisible();
+    await expect(ada.page.locator('app-story-list').getByText('Login page')).toBeVisible();
+    await expect(grace.page.locator('app-story-list').getByText('Login page')).toBeVisible();
     await expect(grace.page.getByRole('button', { name: 'Add story' })).toHaveCount(0);
-    await expect(ada.page.getByRole('heading', { name: 'Story 1' })).toBeVisible();
+    await expect(
+      ada.page.locator('app-board').getByRole('heading', { name: 'Story 1' }),
+    ).toBeVisible();
     await shot(ada.page, 'stories-1-backlog');
 
     await ada.page.getByRole('button', { name: '5', exact: true }).click();
@@ -62,8 +64,12 @@ test('the facilitator can add two stories and the room estimates both', async ({
     await shot(ada.page, 'stories-2-first-estimated');
 
     await ada.page.getByRole('button', { name: 'Estimate this story' }).click();
-    await expect(ada.page.getByRole('heading', { name: 'Login page' })).toBeVisible();
-    await expect(grace.page.getByRole('heading', { name: 'Login page' })).toBeVisible();
+    await expect(
+      ada.page.locator('app-board').getByRole('heading', { name: 'Login page' }),
+    ).toBeVisible();
+    await expect(
+      grace.page.locator('app-board').getByRole('heading', { name: 'Login page' }),
+    ).toBeVisible();
     await expect(ada.page.getByRole('button', { name: '5', exact: true })).toBeVisible();
     await expect(ada.page.getByText('0 of 2 have voted')).toBeVisible();
     // The first story still shows its estimate in the list.
