@@ -16,13 +16,58 @@
     </p>
   } @else {
     <h2 id="board-heading" class="board-title">
-      {{ current.title }}
+      @if (githubUrl(); as href) {
+        <a class="board-title-link" [href]="href" target="_blank" rel="noopener noreferrer"
+          >{{ current.title }}
+          <span class="visually-hidden">(opens GitHub in a new tab)</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+            <path
+              fill="currentColor"
+              d="M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14V3ZM5 5h6v2H7v10h10v-4h2v6H5V5Z"
+            />
+          </svg>
+        </a>
+      } @else {
+        {{ current.title }}
+      }
       @if (revealed === null) {
         <span class="round-tag">Voting</span>
       } @else {
         <span class="round-tag round-tag-done">Revealed</span>
       }
     </h2>
+    @if (current.source === 'GitHubIssue') {
+      <p class="board-source">
+        <span class="chip chip-key">{{ current.externalKey }}</span>
+        @if (current.issueKind === 'PullRequest') {
+          <span class="chip chip-pr">Pull request</span>
+        }
+        @if (current.fetchStatus === 'NotFound' || current.fetchStatus === 'Gone') {
+          <span class="chip chip-warn">{{
+            current.fetchStatus === 'Gone' ? 'Deleted on GitHub' : 'Not visible on GitHub'
+          }}</span>
+        } @else if (current.issueState) {
+          <span
+            class="chip"
+            [class.chip-open]="current.issueState === 'Open'"
+            [class.chip-closed]="current.issueState === 'Closed'"
+            >{{ current.issueState }}</span
+          >
+        }
+        <span class="board-updated">Updated from GitHub {{ updated() }}</span>
+        @if (facilitator()) {
+          <button
+            type="button"
+            class="secondary board-refresh"
+            (click)="refresh()"
+            [disabled]="refreshing() || !open()"
+          >
+            {{ refreshing() ? 'Refreshing…' : 'Refresh' }}
+          </button>
+        }
+      </p>
+      <p class="visually-hidden" role="status">{{ refreshNote() }}</p>
+    }
     @if (current.description) {
       <p class="board-description">{{ current.description }}</p>
     }

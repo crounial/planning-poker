@@ -555,7 +555,17 @@ function storiesUnchanged(snapshot: RoomSnapshot, change: StoriesChangedEvent): 
       story.currentRound === next.currentRound &&
       story.finalEstimate === next.finalEstimate &&
       story.voteCount === next.voteCount &&
-      story.roundStartedAt === next.roundStartedAt
+      story.roundStartedAt === next.roundStartedAt &&
+      story.source === next.source &&
+      story.externalKey === next.externalKey &&
+      story.externalUrl === next.externalUrl &&
+      story.issueState === next.issueState &&
+      story.issueKind === next.issueKind &&
+      story.hasBody === next.hasBody &&
+      story.bodyVersion === next.bodyVersion &&
+      story.bodyTruncated === next.bodyTruncated &&
+      story.fetchStatus === next.fetchStatus &&
+      story.fetchedAt === next.fetchedAt
     );
   });
 }

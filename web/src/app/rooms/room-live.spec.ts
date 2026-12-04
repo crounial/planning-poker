@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { fakeHubFactory, person, snapshot, tick } from '../../testing/test-helpers';
+import { MANUAL_STORY, fakeHubFactory, person, snapshot, tick } from '../../testing/test-helpers';
 import { FacilitatorActivity, RoomSnapshot } from './models';
 import { HUB_CONNECTION_FACTORY } from './room-hub';
 import { RoomLive } from './room-live';
@@ -411,6 +411,7 @@ describe('RoomLive', () => {
             finalEstimate: null,
             voteCount: 0,
             roundStartedAt: null,
+            ...MANUAL_STORY,
           },
         ],
         storyCounts: { active: 1, completed: 1, all: 2 },

@@ -108,6 +108,23 @@
               <ng-container *ngTemplateOutlet="rowContent; context: { $implicit: story }" />
             </div>
           }
+          @if (githubLink(story); as href) {
+            <a
+              class="story-github-link"
+              [href]="href"
+              target="_blank"
+              rel="noopener noreferrer"
+              [attr.aria-label]="'Open ' + story.externalKey + ' on GitHub (opens in a new tab)'"
+              title="Open on GitHub"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path
+                  fill="currentColor"
+                  d="M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14V3ZM5 5h6v2H7v10h10v-4h2v6H5V5Z"
+                />
+              </svg>
+            </a>
+          }
         </div>
       </cdk-virtual-scroll-viewport>
     }
@@ -150,6 +167,24 @@
     </span>
     <span class="story-meta">
       <span class="story-status">{{ story.status }}</span>
+      @if (story.source === 'GitHubIssue') {
+        <span class="chip chip-key">{{ story.externalKey }}</span>
+        @if (story.issueKind === 'PullRequest') {
+          <span class="chip chip-pr">PR</span>
+        }
+        @if (story.fetchStatus === 'NotFound' || story.fetchStatus === 'Gone') {
+          <span class="chip chip-warn">{{
+            story.fetchStatus === 'Gone' ? 'Deleted on GitHub' : 'Not on GitHub'
+          }}</span>
+        } @else if (story.issueState) {
+          <span
+            class="chip"
+            [class.chip-open]="story.issueState === 'Open'"
+            [class.chip-closed]="story.issueState === 'Closed'"
+            >{{ story.issueState }}</span
+          >
+        }
+      }
       @if (story.description) {
         <span class="story-description"> · {{ story.description }}</span>
       }
@@ -257,7 +292,10 @@
       [story]="editing()"
       [busy]="busy()"
       [problems]="problem()"
+      [duplicate]="duplicate()"
       (saved)="saveStory($event)"
+      (linkAdded)="saveLink($event)"
+      (showDuplicate)="showDuplicate($event)"
     />
   }
 </section>

@@ -1499,6 +1499,140 @@ button.danger {
   margin-top: 0.6rem;
 }
 
+/* Dialog tabs: where a new story comes from */
+.dialog-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.5rem;
+}
+
+.dialog-tab {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 6px 6px 0 0;
+  padding: 0.4rem 0.8rem;
+}
+
+.dialog-tab[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.story-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.story-link-input {
+  resize: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+}
+
+.story-show-duplicate {
+  margin-top: 0.4rem;
+}
+
+/* Stories from GitHub (chunk G4): chips, the open-on-GitHub link, the board's link and source line */
+.chip {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--muted);
+  background: transparent;
+}
+
+.chip-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.chip-open {
+  border-color: var(--online);
+  background: var(--ok-bg);
+  color: var(--text);
+}
+
+.chip-closed {
+  border-color: var(--control-border);
+  color: var(--text);
+}
+
+.chip-pr {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.chip-warn {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.story-github-link {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.story-github-link:hover {
+  background: var(--bg);
+  color: var(--accent);
+}
+
+.board-title-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.board-title-link svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.board-title-link:hover {
+  color: var(--accent);
+}
+
+.board-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+
+.board-updated {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.board-refresh {
+  padding: 0.2rem 0.7rem;
+  font-size: 0.85rem;
+}
+
 /* GitHub sign-in (chunk G1) */
 .button-link.primary {
   background: var(--accent);

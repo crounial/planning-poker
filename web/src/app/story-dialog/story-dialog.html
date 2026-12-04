@@ -7,29 +7,80 @@
   @if (open()) {
     <form class="story-form" (submit)="submit(); $event.preventDefault()">
       <h2 id="story-dialog-heading">{{ story() ? 'Edit story' : 'New story' }}</h2>
-      <label for="story-title">Title</label>
-      <input
-        id="story-title"
-        type="text"
-        maxlength="200"
-        autocomplete="off"
-        [attr.aria-invalid]="invalid() ? 'true' : null"
-        [attr.aria-describedby]="invalid() ? 'story-dialog-error' : null"
-        [ngModel]="title()"
-        (ngModelChange)="title.set($event)"
-        [ngModelOptions]="{ standalone: true }"
-        [readonly]="busy()"
-      />
-      <label for="story-description">Description (optional)</label>
-      <textarea
-        id="story-description"
-        rows="4"
-        maxlength="4000"
-        [ngModel]="description()"
-        (ngModelChange)="description.set($event)"
-        [ngModelOptions]="{ standalone: true }"
-        [readonly]="busy()"
-      ></textarea>
+      @if (!story()) {
+        <div class="dialog-tabs" role="tablist" aria-label="Where the story comes from">
+          @for (entry of modes; track entry.id) {
+            <button
+              type="button"
+              role="tab"
+              class="dialog-tab"
+              [id]="'story-mode-' + entry.id"
+              aria-controls="story-mode-panel"
+              [attr.aria-selected]="mode() === entry.id"
+              [attr.tabindex]="mode() === entry.id ? 0 : -1"
+              (click)="setMode(entry.id)"
+              (keydown)="modeKey($event)"
+            >
+              {{ entry.label }}
+            </button>
+          }
+        </div>
+      }
+      <div
+        id="story-mode-panel"
+        [attr.role]="story() ? null : 'tabpanel'"
+        [attr.aria-labelledby]="story() ? null : 'story-mode-' + mode()"
+        class="story-mode-panel"
+      >
+        @if (!story() && mode() === 'github') {
+          <label for="story-link">Issue or pull request link</label>
+          <textarea
+            id="story-link"
+            class="story-link-input"
+            rows="2"
+            maxlength="2048"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            placeholder="https://github.com/owner/repo/issues/123"
+            aria-describedby="story-link-hint"
+            [attr.aria-invalid]="invalid() ? 'true' : null"
+            [ngModel]="link()"
+            (ngModelChange)="link.set($event)"
+            (keydown.enter)="linkKey($event)"
+            [ngModelOptions]="{ standalone: true }"
+            [readonly]="busy()"
+          ></textarea>
+          <p id="story-link-hint" class="hint">
+            Paste a link to an issue or pull request, or write it as owner/repo#123. The title and
+            description come from GitHub.
+          </p>
+        } @else {
+          <label for="story-title">Title</label>
+          <input
+            id="story-title"
+            type="text"
+            maxlength="200"
+            autocomplete="off"
+            [attr.aria-invalid]="invalid() ? 'true' : null"
+            [attr.aria-describedby]="invalid() ? 'story-dialog-error' : null"
+            [ngModel]="title()"
+            (ngModelChange)="title.set($event)"
+            [ngModelOptions]="{ standalone: true }"
+            [readonly]="busy()"
+          />
+          <label for="story-description">Description (optional)</label>
+          <textarea
+            id="story-description"
+            rows="4"
+            maxlength="4000"
+            [ngModel]="description()"
+            (ngModelChange)="description.set($event)"
+            [ngModelOptions]="{ standalone: true }"
+            [readonly]="busy()"
+          ></textarea>
+        }
+      </div>
       @if (invalid() || problems().length > 0) {
         <div class="error" role="alert" id="story-dialog-error">
           @if (invalid(); as message) {
@@ -37,6 +88,15 @@
           }
           @for (message of problems(); track message) {
             <p>{{ message }}</p>
+          }
+          @if (duplicate(); as existing) {
+            <button
+              type="button"
+              class="secondary story-show-duplicate"
+              (click)="showDuplicate.emit(existing.storyId)"
+            >
+              Show story {{ existing.position }}
+            </button>
           }
         </div>
       }

@@ -10,6 +10,8 @@ export class ApiError extends Error {
     readonly messages: string[] = [],
     /** The problem `type` URN when the API sent one (for example not-an-org-member). */
     readonly type: string | null = null,
+    /** The problem's extra members (for example the story a duplicate refers to). */
+    readonly extensions: Readonly<Record<string, unknown>> = {},
   ) {
     super(detail ?? title);
     this.name = 'ApiError';
@@ -49,10 +51,23 @@ export function toApiError(error: unknown): ApiError {
     const title = typeof body.title === 'string' ? body.title : fallbackTitle(error.status);
     const detail = typeof body.detail === 'string' ? body.detail : null;
     const type = typeof body.type === 'string' ? body.type : null;
-    return new ApiError(error.status, title, detail, flattenErrors(body.errors), type);
+    return new ApiError(
+      error.status,
+      title,
+      detail,
+      flattenErrors(body.errors),
+      type,
+      extensionsOf(body),
+    );
   }
 
   return new ApiError(-1, 'Something went wrong', 'An unexpected error occurred.');
+}
+
+const STANDARD_MEMBERS = new Set(['type', 'title', 'status', 'detail', 'instance', 'errors']);
+
+function extensionsOf(body: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(body).filter(([key]) => !STANDARD_MEMBERS.has(key)));
 }
 
 function flattenErrors(errors: unknown): string[] {

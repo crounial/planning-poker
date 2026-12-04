@@ -21,11 +21,12 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { Observable, firstValueFrom } from 'rxjs';
 import { ApiError } from '../rooms/api-error';
+import { safeGitHubUrl } from '../rooms/github-link';
 import { RoomSnapshot, StoriesChangedEvent, StoryDraftRequest, StoryInfo } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
 import { STORY_TABS, StoryTab, moveIds } from '../rooms/story-order';
-import { StoryDialog } from '../story-dialog/story-dialog';
+import { DuplicateStory, StoryDialog } from '../story-dialog/story-dialog';
 
 /** Every row has this height, which is what lets the list scroll virtually. Keep it in step with the CSS. */
 export const STORY_ROW_HEIGHT = 56;
@@ -81,6 +82,8 @@ export class StoryList {
   protected readonly loadingPage = signal(false);
   protected readonly pageProblem = signal<string[]>([]);
   protected readonly problem = signal<string[]>([]);
+  /** Set when the link just added is already a story of this room. */
+  protected readonly duplicate = signal<DuplicateStory | null>(null);
   protected readonly announcement = signal('');
   /** The order just dragged, shown until the server's answer arrives so the row does not jump back. */
   private readonly pendingOrder = signal<string[] | null>(null);
@@ -290,6 +293,7 @@ export class StoryList {
   protected openNew(): void {
     this.editing.set(null);
     this.problem.set([]);
+    this.duplicate.set(null);
     this.dialogOpen.set(true);
   }
 
@@ -310,6 +314,44 @@ export class StoryList {
         this.dialogOpen.set(false);
       }
     });
+  }
+
+  protected saveLink(link: string): void {
+    this.duplicate.set(null);
+    void this.send(this.api.addGitHubStory(this.snapshot().room.code, link)).then((ok) => {
+      if (ok) {
+        this.dialogOpen.set(false);
+        this.announcement.set('Added a story from GitHub.');
+      }
+    });
+  }
+
+  /** "Show story N" on a duplicate: close the dialog and bring that story into the list's toolbar. */
+  protected showDuplicate(storyId: string): void {
+    this.dialogOpen.set(false);
+    this.duplicate.set(null);
+    this.problem.set([]);
+    if (!this.snapshot().stories.some((story) => story.id === storyId)) {
+      this.setTab('all');
+    } else if (this.tab() !== 'active') {
+      this.setTab('active');
+    }
+    this.selectedId.set(storyId);
+    this.confirmingDelete.set(null);
+    afterNextRender(
+      () => {
+        const index = this.shown().findIndex((story) => story.id === storyId);
+        if (index >= 0) {
+          this.reveal(index);
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  /** The address of a GitHub story's issue, only when it really is on github.com. */
+  protected githubLink(story: StoryInfo): string | null {
+    return story.source === 'GitHubIssue' ? safeGitHubUrl(story.externalUrl) : null;
   }
 
   protected select(storyId: string): void {
@@ -487,6 +529,7 @@ export class StoryList {
     }
     this.busy.set(true);
     this.problem.set([]);
+    this.duplicate.set(null);
     return new Promise((resolve) => {
       request.subscribe({
         next: (change) => {
@@ -500,10 +543,20 @@ export class StoryList {
         error: (error: unknown) => {
           this.pendingOrder.set(null);
           this.problem.set(error instanceof ApiError ? error.lines : ['Something went wrong.']);
+          this.duplicate.set(duplicateOf(error));
           this.busy.set(false);
           resolve(false);
         },
       });
     });
   }
+}
+
+/** The story a "story-duplicate" refusal points at, or null for any other error. */
+function duplicateOf(error: unknown): DuplicateStory | null {
+  if (!(error instanceof ApiError) || error.type !== 'urn:planning-poker:story-duplicate') {
+    return null;
+  }
+  const { storyId, position } = error.extensions;
+  return typeof storyId === 'string' && typeof position === 'number' ? { storyId, position } : null;
 }

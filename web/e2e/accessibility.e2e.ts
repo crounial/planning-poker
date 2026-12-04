@@ -83,7 +83,9 @@ for (const scheme of ['light', 'dark'] as const) {
 
       await ada.page.getByRole('button', { name: 'Re-vote' }).click();
       await ada.page.getByRole('button', { name: '+ New' }).click();
-      await audit(ada.page, 'new story dialog');
+      await audit(ada.page, 'new story dialog, GitHub issue tab');
+      await ada.page.getByRole('tab', { name: 'Text only' }).click();
+      await audit(ada.page, 'new story dialog, Text only tab');
       await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
       await ada.page.getByRole('button', { name: 'Add story' }).click();
       await expect(ada.page.getByRole('dialog')).toBeHidden();

@@ -1,6 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { CardFace } from '../card-face/card-face';
 import { ApiError } from '../rooms/api-error';
+import { agoText, safeGitHubUrl } from '../rooms/github-link';
 import { RevealedResult, RoomSnapshot, StoryInfo } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
@@ -33,6 +42,18 @@ export class Board {
 
   protected readonly story = computed<StoryInfo | null>(() => currentStory(this.snapshot()));
 
+  /** Where the shown story lives on GitHub, only when it really is a github.com address. */
+  protected readonly githubUrl = computed(() => {
+    const story = this.story();
+    return story?.source === 'GitHubIssue' ? safeGitHubUrl(story.externalUrl) : null;
+  });
+
+  /** Ticks every 30 seconds so "Updated from GitHub 3 min ago" stays true. */
+  private readonly now = signal(Date.now());
+  protected readonly updated = computed(() => agoText(this.story()?.fetchedAt ?? null, this.now()));
+  protected readonly refreshing = signal(false);
+  protected readonly refreshNote = signal('');
+
   /** The revealed round for the shown story, or null while its cards are still face down. */
   protected readonly result = computed<RevealedResult | null>(() => currentResult(this.snapshot()));
 
@@ -57,6 +78,13 @@ export class Board {
   });
 
   protected readonly name = cardName;
+
+  constructor() {
+    effect((onCleanup) => {
+      const timer = setInterval(() => this.now.set(Date.now()), 30_000);
+      onCleanup(() => clearInterval(timer));
+    });
+  }
 
   protected readonly facilitator = computed(() => this.snapshot().you.role === 'Facilitator');
 
@@ -93,6 +121,29 @@ export class Board {
     }
     event.preventDefault();
     cards[next]?.focus();
+  }
+
+  /** Asks GitHub whether the issue changed. The room is told through the hub when it did. */
+  protected refresh(): void {
+    const story = this.story();
+    if (!story || this.refreshing() || !this.facilitator() || !this.open()) {
+      return;
+    }
+    this.refreshing.set(true);
+    this.refreshNote.set('');
+    this.problem.set([]);
+    this.api.refreshStory(this.snapshot().room.code, story.id).subscribe({
+      next: (change) => {
+        this.live.applyStoriesChanged(change);
+        this.now.set(Date.now());
+        this.refreshing.set(false);
+        this.refreshNote.set('Checked GitHub just now.');
+      },
+      error: (error: ApiError) => {
+        this.refreshing.set(false);
+        this.problem.set(error.lines);
+      },
+    });
   }
 
   protected vote(card: string): void {

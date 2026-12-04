@@ -1,7 +1,16 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { countsFor, person, settle, snapshot, text, typeInto } from '../../testing/test-helpers';
+import {
+  MANUAL_STORY,
+  countsFor,
+  githubStory,
+  person,
+  settle,
+  snapshot,
+  text,
+  typeInto,
+} from '../../testing/test-helpers';
 import { RoomSnapshot, StoryInfo } from '../rooms/models';
 import { HUB_CONNECTION_FACTORY } from '../rooms/room-hub';
 import { RoomLive } from '../rooms/room-live';
@@ -25,6 +34,7 @@ describe('StoryList', () => {
     finalEstimate: null,
     voteCount: 0,
     roundStartedAt: null,
+    ...MANUAL_STORY,
   };
 
   const ada: RoomSnapshot = {
@@ -300,6 +310,8 @@ describe('StoryList', () => {
     expect(dialog.hasAttribute('open')).toBe(true);
     expect(dialog.querySelector('h2')?.textContent).toBe('New story');
 
+    root.querySelector<HTMLButtonElement>('#story-mode-text')!.click();
+    await settle(fixture);
     typeInto(root, '#story-title', 'Export');
     typeInto(root, '#story-description', 'CSV and JSON');
     await settle(fixture);
@@ -331,6 +343,8 @@ describe('StoryList', () => {
     await show();
     button('+ New')?.click();
     await settle(fixture);
+    root.querySelector<HTMLButtonElement>('#story-mode-text')!.click();
+    await settle(fixture);
     root.querySelector<HTMLButtonElement>('.story-form button[type="submit"]')?.click();
     await settle(fixture);
     expect(root.querySelector('.story-form [role="alert"]')?.textContent).toContain(
@@ -351,6 +365,139 @@ describe('StoryList', () => {
     await settle(fixture);
     expect(root.querySelector('dialog.story-dialog')?.hasAttribute('open')).toBe(true);
     expect(root.querySelector('.story-form')?.textContent).toContain('Title is taken.');
+  });
+
+  it('shows a GitHub story with its key, state and an Open on GitHub link beside the row', async () => {
+    const issue = githubStory({ id: 's-gh', title: 'Fix the login page' });
+    const pr = githubStory({
+      id: 's-pr',
+      title: 'Add retries',
+      sortOrder: 3,
+      externalKey: 'acme/app#5',
+      externalUrl: 'https://github.com/acme/app/pull/5',
+      issueKind: 'PullRequest',
+      issueState: 'Closed',
+    });
+    const gone = githubStory({
+      id: 's-gone',
+      title: 'Deleted one',
+      sortOrder: 4,
+      externalKey: 'acme/app#6',
+      externalUrl: 'https://github.com/acme/app/issues/6',
+      fetchStatus: 'Gone',
+    });
+    await show({ stories: [...ada.stories, issue, pr, gone] });
+
+    const rows = Array.from(root.querySelectorAll('.story-row'));
+    const chips = (row: Element) =>
+      Array.from(row.querySelectorAll('.chip')).map((chip) => chip.textContent?.trim());
+    expect(chips(rows[2])).toEqual(['acme/app#12', 'Open']);
+    expect(chips(rows[3])).toEqual(['acme/app#5', 'PR', 'Closed']);
+    expect(chips(rows[4])).toEqual(['acme/app#6', 'Deleted on GitHub']);
+    expect(rows[0].querySelector('.chip')).toBeNull();
+    expect(rows[0].querySelector('.story-github-link')).toBeNull();
+
+    const link = rows[2].querySelector<HTMLAnchorElement>('a.story-github-link')!;
+    expect(link.getAttribute('href')).toBe('https://github.com/acme/app/issues/12');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.getAttribute('aria-label')).toBe('Open acme/app#12 on GitHub (opens in a new tab)');
+    // The link sits next to the row's button, never inside it.
+    expect(link.closest('button')).toBeNull();
+  });
+
+  it('never links an address that is not on github.com', async () => {
+    const hostile = githubStory({ externalUrl: 'https://evil.example/acme/app/issues/12' });
+    const scripted = githubStory({ id: 's-js', sortOrder: 3, externalUrl: 'javascript:alert(1)' });
+    await show({ stories: [...ada.stories, hostile, scripted] });
+
+    expect(root.querySelector('a.story-github-link')).toBeNull();
+    expect(root.querySelectorAll('a[href]').length).toBe(0);
+  });
+
+  it('adds a story from a pasted link and closes the dialog', async () => {
+    await show();
+    button('+ New')?.click();
+    await settle(fixture);
+    typeInto(root, '#story-link', 'https://github.com/acme/app/issues/12');
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>('.story-form button[type="submit"]')?.click();
+    await settle(fixture);
+
+    const request = http.expectOne('/api/rooms/ABC234/stories/github');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ link: 'https://github.com/acme/app/issues/12' });
+    request.flush({
+      stories: [...ada.stories, githubStory({ sortOrder: 3 })],
+      storyCounts: { active: 3, completed: 0, all: 3 },
+      currentStoryId: 's-1',
+      result: null,
+    });
+    refreshFromLive();
+    await settle(fixture);
+
+    expect(root.querySelector('dialog.story-dialog')?.hasAttribute('open')).toBe(false);
+    expect(rowTitles()).toContain('Fix the login page');
+  });
+
+  it('keeps the dialog open with the reason when GitHub says no', async () => {
+    await show();
+    button('+ New')?.click();
+    await settle(fixture);
+    typeInto(root, '#story-link', 'acme/hidden#3');
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>('.story-form button[type="submit"]')?.click();
+    await settle(fixture);
+    http.expectOne('/api/rooms/ABC234/stories/github').flush(
+      {
+        type: 'urn:planning-poker:github-not-found',
+        title: 'Not found on GitHub',
+        detail:
+          "Not found, or the app is not installed on acme/hidden. Ask an org owner to add the repository to the app's installation.",
+      },
+      { status: 404, statusText: 'Not Found' },
+    );
+    await settle(fixture);
+
+    expect(root.querySelector('dialog.story-dialog')?.hasAttribute('open')).toBe(true);
+    expect(root.querySelector('.story-form [role="alert"]')?.textContent).toContain(
+      'the app is not installed on acme/hidden',
+    );
+    expect(root.querySelector('.story-show-duplicate')).toBeNull();
+  });
+
+  it('answers a duplicate link with a button that shows the story in the list', async () => {
+    const issue = githubStory({ id: 's-gh', title: 'Fix the login page' });
+    await show({ stories: [...ada.stories, issue] });
+    button('+ New')?.click();
+    await settle(fixture);
+    typeInto(root, '#story-link', 'acme/app#12');
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>('.story-form button[type="submit"]')?.click();
+    await settle(fixture);
+    http.expectOne('/api/rooms/ABC234/stories/github').flush(
+      {
+        type: 'urn:planning-poker:story-duplicate',
+        title: 'Already in this room',
+        detail: 'Already in this room as story 3.',
+        storyId: 's-gh',
+        position: 3,
+      },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle(fixture);
+
+    expect(root.querySelector('.story-form')?.textContent).toContain(
+      'Already in this room as story 3.',
+    );
+    root.querySelector<HTMLButtonElement>('.story-show-duplicate')!.click();
+    await settle(fixture);
+
+    expect(root.querySelector('dialog.story-dialog')?.hasAttribute('open')).toBe(false);
+    expect(root.querySelector('.story-row.is-picked .story-title')?.textContent).toContain(
+      'Fix the login page',
+    );
+    expect(root.querySelector('.story-toolbar-title')?.textContent).toContain('Fix the login page');
   });
 
   it('edits the picked story in the same dialog, starting from its text', async () => {

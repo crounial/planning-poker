@@ -10,6 +10,58 @@ import {
 } from '../app/rooms/models';
 import { HubConnectionFactory, HubConnectionLike } from '../app/rooms/room-hub';
 
+/** The fields of a story typed in by hand that are not about voting. Spread into a story literal. */
+export const MANUAL_STORY: Pick<
+  StoryInfo,
+  | 'source'
+  | 'externalKey'
+  | 'externalUrl'
+  | 'issueState'
+  | 'issueKind'
+  | 'hasBody'
+  | 'bodyVersion'
+  | 'bodyTruncated'
+  | 'fetchStatus'
+  | 'fetchedAt'
+> = {
+  source: 'Manual',
+  externalKey: null,
+  externalUrl: null,
+  issueState: null,
+  issueKind: null,
+  hasBody: false,
+  bodyVersion: 0,
+  bodyTruncated: false,
+  fetchStatus: null,
+  fetchedAt: null,
+};
+
+/** A story made from a GitHub issue, as the server describes it. */
+export function githubStory(overrides: Partial<StoryInfo> = {}): StoryInfo {
+  return {
+    id: 's-gh',
+    title: 'Fix the login page',
+    description: null,
+    status: 'Pending',
+    sortOrder: 2,
+    currentRound: 1,
+    finalEstimate: null,
+    voteCount: 0,
+    roundStartedAt: null,
+    ...MANUAL_STORY,
+    source: 'GitHubIssue',
+    externalKey: 'acme/app#12',
+    externalUrl: 'https://github.com/acme/app/issues/12',
+    issueState: 'Open',
+    issueKind: 'Issue',
+    hasBody: true,
+    bodyVersion: 1,
+    fetchStatus: 'Ok',
+    fetchedAt: '2026-12-04T03:00:00+00:00',
+    ...overrides,
+  };
+}
+
 /** Types into a text/password input the way a user would, so Angular forms see it. */
 export function typeInto(root: HTMLElement, selector: string, value: string): void {
   const input = root.querySelector<HTMLInputElement>(selector);
@@ -112,6 +164,7 @@ export const snapshot: RoomSnapshot = {
       finalEstimate: null,
       voteCount: 0,
       roundStartedAt: null,
+      ...MANUAL_STORY,
     },
   ],
   storyCounts: { active: 1, completed: 0, all: 1 },

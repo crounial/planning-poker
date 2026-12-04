@@ -281,6 +281,50 @@ describe('RoomsApi', () => {
     expect((await done).currentStoryId).toBe('s-1');
   });
 
+  it('adds a story from a GitHub link with POST /api/rooms/{code}/stories/github', async () => {
+    const done = firstValueFrom(api.addGitHubStory('ABC234', 'acme/app#12'));
+
+    const request = http.expectOne('/api/rooms/ABC234/stories/github');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ link: 'acme/app#12' });
+    request.flush({ stories: snapshot.stories, currentStoryId: 's-1', result: null });
+
+    expect((await done).currentStoryId).toBe('s-1');
+  });
+
+  it('refreshes a story with POST /api/rooms/{code}/stories/{id}/refresh', async () => {
+    const done = firstValueFrom(api.refreshStory('ABC234', 's-2'));
+
+    const request = http.expectOne('/api/rooms/ABC234/stories/s-2/refresh');
+    expect(request.request.method).toBe('POST');
+    request.flush({ stories: snapshot.stories, currentStoryId: 's-2', result: null });
+
+    expect((await done).currentStoryId).toBe('s-2');
+  });
+
+  it('maps a duplicate-link refusal, keeping which story it is', async () => {
+    const done = firstValueFrom(api.addGitHubStory('ABC234', 'acme/app#12')).catch(
+      (error: unknown) => error,
+    );
+
+    http.expectOne('/api/rooms/ABC234/stories/github').flush(
+      {
+        type: 'urn:planning-poker:story-duplicate',
+        title: 'Already in this room',
+        detail: 'Already in this room as story 2.',
+        status: 409,
+        storyId: 's-2',
+        position: 2,
+      },
+      { status: 409, statusText: 'Conflict' },
+    );
+
+    const error = (await done) as ApiError;
+    expect(error.type).toBe('urn:planning-poker:story-duplicate');
+    expect(error.lines).toEqual(['Already in this room as story 2.']);
+    expect(error.extensions).toEqual({ storyId: 's-2', position: 2 });
+  });
+
   it('selects a story with POST /api/rooms/{code}/stories/{id}/select', async () => {
     const done = firstValueFrom(api.selectStory('ABC234', 's-2'));
 

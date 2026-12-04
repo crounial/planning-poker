@@ -89,6 +89,18 @@ export async function createRoom(page: Page, room: string, name: string): Promis
   return (await page.locator('.code-large').innerText()).trim();
 }
 
+/** Adds a typed-in story: "+ New", the Text only tab, the title (and description), Add story. */
+export async function addTextStory(page: Page, title: string, description?: string): Promise<void> {
+  await page.getByRole('button', { name: '+ New' }).click();
+  await page.getByRole('tab', { name: 'Text only' }).click();
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  if (description !== undefined) {
+    await page.getByLabel('Description (optional)').fill(description);
+  }
+  await page.getByRole('button', { name: 'Add story' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+}
+
 export async function joinRoom(page: Page, code: string, name: string): Promise<void> {
   await signIn(page, name, `/r/${code}`);
   await page.getByRole('button', { name: 'Join room' }).click();
@@ -204,4 +216,65 @@ export async function signInAs(
   await fakeGitHub(page.request, 'next-user', login, name);
   await page.goto(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
   await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+}
+
+// --- GitHub issues against the fake GitHub -----------------------------------------------------------------
+
+export interface FakeIssueSpec {
+  repo: string;
+  number: number;
+  title?: string;
+  state?: 'open' | 'closed';
+  pullRequest?: boolean;
+  bodyHtml?: string;
+  owner?: string;
+  mode?: 'normal' | 'notfound' | 'gone' | 'ratelimited';
+}
+
+export interface FakeIssueRequest {
+  path: string;
+  accept: string;
+  apiVersion: string | null;
+  userAgent: string | null;
+  ifNoneMatch: string | null;
+  authorized: boolean;
+}
+
+/** Adds or replaces an issue on the fake GitHub. (`fakeGitHub(request, 'reset')` restores the fixtures.) */
+export async function fakeIssue(request: APIRequestContext, spec: FakeIssueSpec): Promise<void> {
+  const response = await request.post(`${FAKE_GITHUB}/__control/issue`, { data: spec });
+  expect(response.ok()).toBe(true);
+}
+
+/** Edits an issue like a person on GitHub would (new ETag), or switches its mode (`gone`, `notfound`, ...). */
+export async function fakeIssueEdit(
+  request: APIRequestContext,
+  repo: string,
+  number: number,
+  changes: Partial<Omit<FakeIssueSpec, 'repo' | 'number' | 'owner'>>,
+): Promise<void> {
+  const response = await request.post(
+    `${FAKE_GITHUB}/__control/issue-edit?repo=${repo}&number=${number}`,
+    { data: changes },
+  );
+  expect(response.ok()).toBe(true);
+}
+
+export async function fakeIssueRequests(request: APIRequestContext): Promise<FakeIssueRequest[]> {
+  const response = await request.get(`${FAKE_GITHUB}/__control/issue-requests`);
+  return (await response.json()) as FakeIssueRequest[];
+}
+
+/** The URL people paste for a fixture issue of the organization the fake runs. */
+export const issueUrl = (
+  repo: string,
+  number: number,
+  kind: 'issues' | 'pull' = 'issues',
+): string => `https://github.com/fake-org/${repo}/${kind}/${number}`;
+
+/** "+ New", the GitHub issue tab, the link, Add story. Leaves the dialog for the caller to check. */
+export async function addGitHubStory(page: Page, link: string): Promise<void> {
+  await page.getByRole('button', { name: '+ New' }).click();
+  await page.getByLabel('Issue or pull request link').fill(link);
+  await page.getByRole('button', { name: 'Add story' }).click();
 }

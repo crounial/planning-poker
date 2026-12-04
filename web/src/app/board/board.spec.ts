@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { person, settle, snapshot, text } from '../../testing/test-helpers';
+import { githubStory, person, settle, snapshot, text } from '../../testing/test-helpers';
 import { RevealedResult, RoomSnapshot } from '../rooms/models';
 import { HUB_CONNECTION_FACTORY } from '../rooms/room-hub';
 import { RoomLive } from '../rooms/room-live';
@@ -223,6 +223,130 @@ describe('Board', () => {
       expect(cardButtons().every((card) => card.getAttribute('aria-pressed') === 'false')).toBe(
         true,
       );
+    });
+  });
+  describe('a story from GitHub', () => {
+    const onBoard = (overrides = {}, you: Partial<RoomSnapshot['you']> = {}) => {
+      const story = githubStory({ id: 's-1', status: 'Voting', sortOrder: 1, ...overrides });
+      return {
+        stories: [story],
+        currentStoryId: 's-1',
+        you: { ...snapshot.you, ...you },
+      } satisfies Partial<RoomSnapshot>;
+    };
+
+    it('makes the title an external link, with the key and state beside it', async () => {
+      await show(onBoard());
+
+      const link = root.querySelector<HTMLAnchorElement>('#board-heading a')!;
+      expect(link.getAttribute('href')).toBe('https://github.com/acme/app/issues/12');
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(link.textContent).toContain('Fix the login page');
+      expect(link.querySelector('.visually-hidden')?.textContent).toBe(
+        '(opens GitHub in a new tab)',
+      );
+      expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+      const chips = Array.from(root.querySelectorAll('.board-source .chip')).map((c) =>
+        c.textContent?.trim(),
+      );
+      expect(chips).toEqual(['acme/app#12', 'Open']);
+    });
+
+    it('says it is a pull request, and closed', async () => {
+      await show(
+        onBoard({
+          externalUrl: 'https://github.com/acme/app/pull/5',
+          issueKind: 'PullRequest',
+          issueState: 'Closed',
+        }),
+      );
+
+      const chips = Array.from(root.querySelectorAll('.board-source .chip')).map((c) =>
+        c.textContent?.trim(),
+      );
+      expect(chips).toEqual(['acme/app#12', 'Pull request', 'Closed']);
+    });
+
+    it('warns when the issue is no longer visible or was deleted, and keeps the title', async () => {
+      await show(onBoard({ fetchStatus: 'NotFound' }));
+      expect(root.querySelector('.board-source .chip-warn')?.textContent).toContain(
+        'Not visible on GitHub',
+      );
+      expect(root.querySelector('#board-heading')?.textContent).toContain('Fix the login page');
+    });
+
+    it('does not link anything that is not on github.com', async () => {
+      await show(onBoard({ externalUrl: 'https://evil.example/x' }));
+
+      expect(root.querySelector('#board-heading a')).toBeNull();
+      expect(root.querySelector('#board-heading')?.textContent).toContain('Fix the login page');
+    });
+
+    it('does not link a story typed in by hand', async () => {
+      await show({});
+      expect(root.querySelector('#board-heading a')).toBeNull();
+      expect(root.querySelector('.board-source')).toBeNull();
+    });
+
+    it('says how long ago the copy was checked', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-12-04T03:05:00+00:00'));
+        await show(onBoard());
+        expect(root.querySelector('.board-updated')?.textContent).toBe(
+          'Updated from GitHub 5 min ago',
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('offers Refresh to the facilitator only, and applies the answer', async () => {
+      await show(onBoard({}, { role: 'Voter' }));
+      expect(root.querySelector('.board-refresh')).toBeNull();
+      fixture.destroy();
+
+      await show(onBoard({}, { role: 'Facilitator' }));
+      const http = TestBed.inject(HttpTestingController);
+      root.querySelector<HTMLButtonElement>('.board-refresh')!.click();
+      await settle(fixture);
+      expect(root.querySelector<HTMLButtonElement>('.board-refresh')?.disabled).toBe(true);
+
+      const request = http.expectOne('/api/rooms/ABC234/stories/s-1/refresh');
+      expect(request.request.method).toBe('POST');
+      request.flush({
+        stories: [githubStory({ id: 's-1', status: 'Voting', title: 'Renamed on GitHub' })],
+        storyCounts: { active: 1, completed: 0, all: 1 },
+        currentStoryId: 's-1',
+        result: null,
+      });
+      await settle(fixture);
+      fixture.componentRef.setInput('snapshot', TestBed.inject(RoomLive).snapshot());
+      await settle(fixture);
+
+      expect(root.querySelector('#board-heading')?.textContent).toContain('Renamed on GitHub');
+      expect(root.querySelector('[role="status"]')?.textContent).toContain('Checked GitHub');
+      http.verify();
+    });
+
+    it('shows why a refresh failed', async () => {
+      await show(onBoard({}, { role: 'Facilitator' }));
+      const http = TestBed.inject(HttpTestingController);
+      root.querySelector<HTMLButtonElement>('.board-refresh')!.click();
+      await settle(fixture);
+      http.expectOne('/api/rooms/ABC234/stories/s-1/refresh').flush(
+        {
+          type: 'urn:planning-poker:github-gone',
+          title: 'Deleted on GitHub',
+          detail: 'That issue was deleted on GitHub.',
+        },
+        { status: 410, statusText: 'Gone' },
+      );
+      await settle(fixture);
+
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('deleted on GitHub');
+      expect(root.querySelector<HTMLButtonElement>('.board-refresh')?.disabled).toBe(false);
     });
   });
 });

@@ -60,13 +60,18 @@ test('tabs, the New and Edit dialogs, and what a voter sees', async ({ browser }
     const create = page.getByRole('button', { name: '+ New' });
     await create.click();
     await expect(page.getByRole('dialog', { name: 'New story' })).toBeVisible();
-    await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
+    await expect(page.getByLabel('Issue or pull request link')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
     await expect(create).toBeFocused();
 
     // An empty title is refused inside the dialog.
     await create.click();
+    await page.getByRole('button', { name: 'Add story' }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+      'Paste a link to a GitHub issue or pull request.',
+    );
+    await page.getByRole('tab', { name: 'Text only' }).click();
     await page.getByRole('button', { name: 'Add story' }).click();
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Title is required');
     await page.getByLabel('Title', { exact: true }).fill('Login page');
@@ -362,6 +367,7 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
 
       // The New dialog.
       await page.getByRole('button', { name: '+ New' }).click();
+      await page.getByRole('tab', { name: 'Text only' }).click();
       await page.getByLabel('Title', { exact: true }).fill('Single sign-on');
       await page.getByLabel('Description (optional)').fill('SAML and OIDC for the enterprise plan');
       await shot(page, `redesign2-${scheme}-4-new-dialog`);

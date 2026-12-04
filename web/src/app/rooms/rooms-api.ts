@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, map, throwError } from 'rxjs';
 import { ApiError, toApiError } from './api-error';
 import {
+  AddGitHubStoryRequest,
   ChangeDeckRequest,
   CreateRoomRequest,
   DeckChangedEvent,
@@ -96,6 +97,24 @@ export class RoomsApi {
   addStory(code: string, request: StoryDraftRequest): Observable<StoriesChangedEvent> {
     return this.http
       .post<StoriesChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/stories`, request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Adds a story from a GitHub issue or pull request link. The server reads the issue and answers with the new list. */
+  addGitHubStory(code: string, link: string): Observable<StoriesChangedEvent> {
+    const body: AddGitHubStoryRequest = { link };
+    return this.http
+      .post<StoriesChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/stories/github`, body)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Checks GitHub for changes to a story made from an issue. Facilitator only. */
+  refreshStory(code: string, storyId: string): Observable<StoriesChangedEvent> {
+    return this.http
+      .post<StoriesChangedEvent>(
+        `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}/refresh`,
+        {},
+      )
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 

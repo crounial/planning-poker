@@ -1,7 +1,7 @@
 # GitHub sign-in and GitHub-issue stories: plan
 
-Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, and G2 with G3 (pushed together), are built
-and pushed (see "G1 status" and "G2/G3 status" under section 11); G4 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
+Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, G2 with G3 (pushed together) and G4 are built
+and pushed (see "G1 status", "G2/G3 status" and "G4 status" under section 11); G5 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
 same day after crowndog's review of `fc7163c`** (see the next section).
 
 The request, verbatim from crowndog:
@@ -338,7 +338,7 @@ The code handles every open item fail-safe, so none of them can let a non-member
 | 2 | Are installation tokens affected by SAML SSO enforcement? | **Open** | Not stated in the docs read. At sign-in, a SAML-protected organization that has not authorized the session makes the membership call answer `403`, which is shown as "did not allow this sign-in" (reason `blocked`); the re-check treats `403` as unknown. Ask crowndog whether the organization uses SAML. |
 | 3 | `role` values for billing managers and outside collaborators on `GET /user/memberships/orgs/{org}` | **Settled (docs), outside collaborators open** | The response schema's `role` enum is `admin`, `member`, `billing_manager`; `state` is `active` or `pending`. Billing managers get their own refusal page; any other value is refused as "could not check". An outside collaborator is not an organization member; the endpoint is expected to answer `404`, which is refused as "not a member". Either way the result is a refusal. |
 | 4 | `DELETE /applications/{client_id}/token` revokes a GitHub App user token | **Settled (docs), live call open** | Docs: Basic authentication with the client ID and client secret (an `Authorization: Bearer` header would replace it), JSON body `{"access_token": ...}`, `204` on success, `422` when spammed; the page says the endpoint works for both `gho_` (OAuth app) and `ghu_` (GitHub App) tokens. The client sends exactly that and never fails the sign-in if it errors (best effort; the token expires in 8 hours anyway because "Expire user authorization tokens" is on). The fake GitHub verifies the Basic header and the body. |
-| 5 | Fields returned with `application/vnd.github.html+json` (section 5.1) | **Open, not G1 work** | Belongs to chunk G4. |
+| 5 | Fields returned with `application/vnd.github.html+json` (section 5.1) | **Settled (docs and fake), live call open; done in G4** | Docs ("Get an issue", re-read 4 December 2026): `raw+json` (the default) returns `body`, `html+json` returns `body_html` **instead of** `body`, `full+json` returns both. Required response fields are `id`, `node_id`, `number`, `state`, `html_url`, `title`, `updated_at` (and others the app ignores); a pull request is an issue that has a `pull_request` key, and `repository` is **not** guaranteed, so duplicates are keyed on the issue `id`. Status codes: `200`, `301` (transferred), `304` (`If-None-Match` matched the `ETag`), `404`, `410` (deleted). The fake GitHub answers all of these and records the request headers; Playwright and xUnit assert that the app sends `Accept: application/vnd.github.html+json`, `X-GitHub-Api-Version`, a `User-Agent`, the installation token, and `If-None-Match` on refresh. Open for the real app: whether an issue in a private repository the installation can see returns `body_html` with image URLs that carry a `jwt` (section 6.3; G4 does not show images). |
 | 6 | The `redirect_uri` through the Angular dev proxy, `localhost` versus `127.0.0.1`, and the avatar host | **Settled by test; avatar host open** | The proxy does not rewrite the `Host` header, so the API builds `http://localhost:4200/api/auth/github/callback` and GitHub is sent exactly that (Playwright asserts the `redirect_uri` the fake received). Behind a TLS-terminating proxy the scheme comes from `X-Forwarded-Proto` when `Security:ForwardedHeaders` is on (xUnit asserts `https://...`). GitHub matches callbacks exactly, so register `localhost` URLs and always browse at `localhost`, never `127.0.0.1`. Avatar host: `avatars.githubusercontent.com` (community posts; the docs show the field but not the host). The CSP allows only that host, the UI uses an `<img>` only for URLs under it, and a failed load falls back to a letter avatar, so a wrong guess costs a letter, not a broken page. |
 | 7 | Multi-line PEM in a Key Vault secret | **Settled (docs)** | Key Vault secrets can be 25 KB; multi-line values need `--file` and come back with literal `\n`. `GitHub:PrivateKey` therefore accepts the PEM, the PEM with literal `\n`, or the **base64 of the `.pem` file** (the documented way; about 2 KB), all covered by tests. Production refuses to start when a value is still an unresolved `@Microsoft.KeyVault(...)` reference. |
 | 8 | SignalR server-side abort of a user's connections | **Deferred to G2** | Hub connections are still bound to participant tokens, not users, so there is nothing to abort yet. G1 ships the seam (`ISessionRevocationListener`, called when the re-check revokes someone, nothing registered); G2 registers the listener that sends `accessRevoked` and closes the connections. |
@@ -1039,6 +1039,41 @@ moved from G8 to G7.
 - Tests: xUnit (parser, client with mock handler, endpoints, sanitizer corpus); Vitest (dialog, rows); Playwright
   (paste one link, duplicate, bad link, repository not installed, other org refused, refresh, link attributes,
   axe).
+
+**G4 status (done, pushed as two fast-forward commits: server and xUnit, then UI, e2e and docs).** Built as scoped,
+with these differences:
+
+- _Migration:_ `AddGitHubIssueStories`. New `Stories` columns: `Source` (`Manual` default, so every existing row is
+  a manual story), `GitHubIssueId`, `GitHubOwner`, `GitHubRepo`, `IssueNumber`, `IssueKind`, `IssueState`,
+  `BodyTruncated`, `BodyVersion`, `HasBody`, `IssueEtag`, `IssueUpdatedAt`, `FetchedAt`, `FetchedByUserId`,
+  `FetchStatus`; `ExternalKey` widens from 100 to 200. A unique filtered index `(RoomId, GitHubIssueId)` where the id
+  is not null is the last line of defence against duplicates.
+- _The body lives in its own table._ The plan put `BodyHtml` on `Stories`; that would load up to 256 KB per row in
+  every listing and every `UPDLOCK` read of the story list. `StoryBodies (StoryId, Html)` (cascade delete) holds the
+  sanitized HTML, and the story has `HasBody` and `BodyVersion`. Nothing reads the body yet: the endpoint and the
+  UI are G5, and a test asserts the body is in no snapshot, hub message or response.
+- _Duplicates are keyed on the GitHub issue `id`_ (not on owner, repo and number, which change when an issue is
+  renamed or transferred). A case-insensitive check of the parsed owner/repo#number runs first so a repeated paste
+  does not cost a GitHub call.
+- _Stale means older than 5 minutes._ Selecting a story (Estimate this story) quietly checks GitHub again when its
+  copy is older than that, at most once a minute per story, and only broadcasts when something changed. The
+  Refresh button on the board always asks (conditionally) and always answers with the result. Both send
+  `If-None-Match` with the stored ETag; a `304` only moves `FetchedAt`.
+- _Per-user fetch limit:_ `Security:RateLimits:GitHubFetchesPerUserPerMinute` (default 30) guards GitHub calls per
+  signed-in user; Playwright raises it.
+- _Failure handling:_ `404`/`403` (not visible to the app) and `410` keep the title, clear the body, set
+  `FetchStatus` to `NotFound` or `Gone` and show a chip; rate limit and outage keep the stored copy, leave
+  `FetchedAt` alone and report `429`/`502` with `Retry-After`. One `301` is followed, only to an issue path on the
+  same API host.
+- _Sanitizer:_ HtmlSanitizer 11 defaults allowed `form`, `button`, `textarea` and `style`, which the hostile-payload
+  corpus caught, so the allowlists are built from empty sets. Images and media become "open on GitHub" links
+  (images are G8); the stored body is capped at 256 KB at a block boundary.
+- _Dialog:_ "+ New" now opens on the **GitHub issue** tab (focus in the link field); the typed-in form is the
+  **Text only** tab, and editing a story shows no tabs. The existing Playwright flows click the Text only tab first.
+- _Deferred:_ `externalKey` and `externalUrl` in the history and the export (G6), the body endpoint and its UI (G5),
+  refresh-on-select is covered by xUnit with a manual clock (a Playwright test would have to wait 5 minutes).
+- _Incidental:_ removed the unused `RouterLink` import from the login page, which was the one Angular warning left.
+- Spike item 5 is settled (section 2.6).
 
 **G5. Issue body on the board**
 - Scope: `GET /stories/{id}/body` (room participants only, ETag); body component (title link, chips, scrollable

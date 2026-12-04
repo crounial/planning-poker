@@ -520,7 +520,7 @@ Optional environment variables (PowerShell: `$env:NAME = 'value'`):
 - `E2E_SHOTS_DIR`: also save screenshots (voting flow, history, and both colour themes) to this folder. The
   screenshots contain no token (there is none to show).
 
-The GitHub sign-in specs (`github-signin.e2e.ts`) run against a **fake GitHub** (`web/e2e/fake-github/server.mjs`,
+The GitHub specs (`github-signin.e2e.ts`, `github-stories.e2e.ts`) run against a **fake GitHub** (`web/e2e/fake-github/server.mjs`,
 `127.0.0.1:5090`), never against github.com: Playwright starts it, generates a throwaway RSA key pair for the run,
 and starts the API with `GitHub__*` settings that point at it (re-check every 2 seconds). Those environment
 variables override your user secrets, so your real GitHub App is never used by the tests. The browser contexts
@@ -669,6 +669,47 @@ The Content-Security-Policy allows images from `https://avatars.githubuserconten
 nothing else new. The access-denied page is served by the API with status **403** (the Angular route of the same
 name is what `ng serve` shows).
 
+## GitHub issue stories (chunk G4)
+
+"+ New" has two tabs. **GitHub issue** (the default) takes one pasted link and builds the story from the issue;
+**Text only** is the typed-in story from before. Only the facilitator sees "+ New".
+
+- **Accepted links:** `https://github.com/<org>/<repo>/issues/<n>`, `.../pull/<n>` (also `/files`, `/commits`,
+  `/checks`, query strings and `#fragments`), the shorthand `<org>/<repo>#<n>`, and a link without `https://`. The
+  server parses the link strictly and **builds the GitHub API URL itself**; it never requests an address you
+  typed. Other hosts (including look-alikes such as `github.com.evil.example`), user info, odd ports, other
+  schemes, other organizations, a repository without an issue number and anything with whitespace inside are
+  refused with a reason, before GitHub is asked.
+- **Organization-owned repositories only:** the owner must be `GitHub:Organization`.
+- **Duplicates are refused** (`409`, `urn:planning-poker:story-duplicate`, with the story's id and position). The
+  dialog offers "Show story N". Renames and transfers do not create a second copy: the key is the GitHub issue id.
+- **What is stored:** title, state (Open or Closed), kind (issue or pull request), the ETag, when it was fetched and
+  the sanitized HTML of the description (in its own table, up to 256 KB, never sent to browsers in G4). The
+  title is cut at 200 characters. A room holds at most 500 stories.
+- **Links:** the title is an external link to `https://github.com/...` (the client only links addresses that start
+  with that), opens in a new tab with `rel="noopener noreferrer"`; the backlog row also has an adjacent icon link.
+- **Refresh:** the facilitator's **Refresh** button on the board asks GitHub with the saved ETag (`304` means
+  nothing changed) and shows "Updated from GitHub N min ago". Selecting a story whose copy is older than 5 minutes
+  refreshes it quietly. A deleted issue (`410`) or one the app cannot see (`404`) keeps its title and shows a chip.
+
+| Endpoint (facilitator only, session and anti-forgery header) | Meaning                                                                           |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `POST /api/rooms/{code}/stories/github` `{ "link": "..." }`  | Adds one story. Returns the changed story list like the other story endpoints.    |
+| `POST /api/rooms/{code}/stories/{id}/refresh`                | Checks GitHub again (conditional). `409 not-a-github-story` for a typed-in story. |
+
+Problems come back as `application/problem+json`: `400` invalid link (field `Link`), `404 github-not-found` ("Not
+found, or the app is not installed on {repo}..."), `409 story-duplicate` / `story-limit`, `410 github-gone`, `429
+github-rate-limited` and `429 github-fetch-limit` (both with `Retry-After`), `502 github-unavailable`, `503
+github-not-configured`.
+
+**Privacy note (installation scope).** Stories are fetched with the GitHub App's _installation_ token, not with the
+person's own permissions. Any signed-in member can therefore put the title (and, from G5, the description) of any
+issue in **any repository the app is installed on** in front of a room, even a private repository they cannot open
+themselves. Install the app only on the repositories whose issues the team is happy to share in a room (the
+installation's "Only select repositories" setting), and give the app only the **Issues: read-only** and **Pull
+requests: read-only** permissions. `Security:RateLimits:GitHubFetchesPerUserPerMinute` (default 30) limits how
+often one person can make the server call GitHub.
+
 ## The room page
 
 The room page (redesign chunk 1, see [docs/redesign-plan.md](docs/redesign-plan.md)) is a card board beside a
@@ -732,6 +773,7 @@ production ones.
 | `Security:RateLimits:Enabled`               | `true`  | Master switch for all rate limits                                                                        |
 | `Security:RateLimits:RequestsPerMinute`     | `600`   | All `/api` calls per client (health checks are exempt)                                                   |
 | `Security:RateLimits:CreateRoomsPerMinute`  | `20`    | `POST /api/rooms` per client                                                                             |
+| `Security:RateLimits:GitHubFetchesPerUserPerMinute` | `30` | GitHub issue fetches (add and refresh) per signed-in user                                     |
 | `Security:RateLimits:PassphraseFailuresPerClient` | `5` | Wrong passphrases per client and room before that client is locked out                                  |
 | `Security:RateLimits:PassphraseFailuresPerRoom`   | `100` | Wrong passphrases per room (all clients) before guessing is paused                                |
 | `Security:RateLimits:PassphraseWindowMinutes`     | `15`  | Lock-out window; a correct passphrase clears that client's count                                  |

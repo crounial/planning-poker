@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { shot, newPerson, signIn } from './support';
+import { addTextStory, shot, newPerson, signIn } from './support';
 
 test('the facilitator can add two stories and the room estimates both', async ({ browser }) => {
   const ada = await newPerson(browser);
@@ -17,10 +17,7 @@ test('the facilitator can add two stories and the room estimates both', async ({
     await grace.page.getByRole('button', { name: 'Join room' }).click();
     await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
 
-    await ada.page.getByRole('button', { name: '+ New' }).click();
-    await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
-    await ada.page.getByRole('button', { name: 'Add story' }).click();
-    await expect(ada.page.getByRole('dialog')).toBeHidden();
+    await addTextStory(ada.page, 'Login page');
     await expect(ada.page.locator('app-story-list').getByText('Login page')).toBeVisible();
     await expect(grace.page.locator('app-story-list').getByText('Login page')).toBeVisible();
     await expect(grace.page.getByRole('button', { name: '+ New' })).toHaveCount(0);

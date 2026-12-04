@@ -104,7 +104,29 @@ export interface StoryInfo {
   voteCount: number;
   /** When the current round opened, for a story being voted on; otherwise null. */
   roundStartedAt: string | null;
+  /** Typed in by hand (`Manual`) or made from a GitHub issue or pull request link. */
+  source: StorySource;
+  /** For a GitHub story, `owner/repo#123`. */
+  externalKey: string | null;
+  /** For a GitHub story, GitHub's own address of it. Only ever linked when it starts with https://github.com/. */
+  externalUrl: string | null;
+  issueState: IssueState | null;
+  issueKind: IssueKind | null;
+  /** True when a description from GitHub is stored. The body itself is never in a snapshot or an event. */
+  hasBody: boolean;
+  /** Changes whenever the stored body does, so a client knows to load it again. */
+  bodyVersion: number;
+  bodyTruncated: boolean;
+  /** As of the last fetch: fine, no longer visible to the app, deleted, or failing. */
+  fetchStatus: GitHubFetchStatus | null;
+  /** When the stored copy was last checked against GitHub. */
+  fetchedAt: string | null;
 }
+
+export type StorySource = 'Manual' | 'GitHubIssue';
+export type IssueState = 'Open' | 'Closed';
+export type IssueKind = 'Issue' | 'PullRequest';
+export type GitHubFetchStatus = 'Ok' | 'NotFound' | 'Gone' | 'Error';
 
 /** How many stories each tab of the stories panel holds. */
 export interface StoryCounts {
@@ -125,6 +147,11 @@ export interface StoryPage {
 export interface StoryDraftRequest {
   title: string;
   description?: string | null;
+}
+
+/** Body of `POST /api/rooms/{code}/stories/github`. */
+export interface AddGitHubStoryRequest {
+  link: string;
 }
 
 export interface ReorderStoriesRequest {
