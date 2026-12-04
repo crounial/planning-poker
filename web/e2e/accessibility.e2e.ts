@@ -1,0 +1,149 @@
+import AxeBuilder from '@axe-core/playwright';
+import { Page, expect, test } from '@playwright/test';
+import { card, contrast, createRoom, dismissToken, newPerson, type Scheme } from './support';
+
+const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+async function audit(page: Page, where: string): Promise<void> {
+  const results = await new AxeBuilder({ page }).withTags(WCAG).analyze();
+  const problems = results.violations.map((violation) => ({
+    where,
+    rule: violation.id,
+    help: violation.help,
+    targets: violation.nodes.map((node) => node.target.join(' ')),
+  }));
+  expect(problems).toEqual([]);
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`every screen passes the automated WCAG 2.2 AA checks in the ${scheme} theme`, async ({
+    browser,
+  }) => {
+    const ada = await newPerson(browser, scheme);
+    const grace = await newPerson(browser, scheme);
+    const linus = await newPerson(browser, scheme);
+    try {
+      await ada.page.goto('/');
+      await expect(ada.page.getByRole('heading', { level: 1 })).toBeVisible();
+      await audit(ada.page, 'landing');
+
+      await ada.page.goto('/r/ZZZZZZ');
+      await expect(ada.page.getByText('Room not found')).toBeVisible();
+      await audit(ada.page, 'room not found');
+
+      const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
+      await audit(ada.page, 'new room with the token notice');
+      await dismissToken(ada.page);
+      await audit(ada.page, 'board, voting');
+
+      await grace.page.goto(`/r/${code}`);
+      await expect(grace.page.getByRole('button', { name: 'Join room' })).toBeVisible();
+      await audit(grace.page, 'join form');
+      await grace.page.getByRole('button', { name: 'Join room' }).click();
+      await expect(grace.page.getByText('Enter the name others will see')).toBeVisible();
+      await audit(grace.page, 'join form with errors');
+      await grace.page.getByLabel('Your name').fill('Grace');
+      await grace.page.getByRole('button', { name: 'Join room' }).click();
+      await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
+      await dismissToken(grace.page);
+
+      await linus.page.goto(`/r/${code}`);
+      await linus.page.getByLabel('Your name').fill('Linus');
+      await linus.page.getByLabel('Observer').check();
+      await linus.page.getByRole('button', { name: 'Join room' }).click();
+      await expect(linus.page.getByText('You are Linus (Observer)')).toBeVisible();
+      await dismissToken(linus.page);
+
+      await card(ada.page, '5').click();
+      await card(grace.page, '8').click();
+      await audit(grace.page, 'voter, card picked');
+      await audit(linus.page, 'observer');
+      await ada.page.getByRole('button', { name: 'Start' }).click();
+      await audit(ada.page, 'timer running');
+      await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+      await expect(ada.page.locator('.vote-card')).toHaveCount(2);
+      await audit(ada.page, 'facilitator, revealed with history');
+      await audit(grace.page, 'voter, revealed');
+
+      await ada.page.getByRole('button', { name: 'Re-vote' }).click();
+      await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
+      await ada.page.getByRole('button', { name: 'Add story' }).click();
+      await expect(ada.page.locator('app-story-list').getByText('Login page')).toBeVisible();
+      await audit(ada.page, 'backlog with two stories');
+
+      await ada.page.getByRole('button', { name: 'Close room' }).click();
+      await expect(ada.page.getByText('The room was closed')).toBeVisible();
+      await audit(ada.page, 'closed room');
+
+      if (scheme === 'dark') {
+        // An explicit Light choice on a dark system must pass too.
+        await ada.page
+          .getByRole('group', { name: 'Colour theme' })
+          .getByRole('button', { name: 'Light' })
+          .click();
+        await expect(ada.page.locator('html')).toHaveAttribute('data-theme', 'light');
+        await audit(ada.page, 'closed room, Light chosen on a dark system');
+      }
+    } finally {
+      await ada.context.close();
+      await grace.context.close();
+      await linus.context.close();
+    }
+  });
+}
+
+// The colours axe cannot judge: borders of controls, status dots, and focus rings need 3:1 (WCAG 1.4.11).
+for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
+  test(`the ${scheme} palette meets AA for text and 3:1 for control borders`, async ({
+    browser,
+  }) => {
+    const person = await newPerson(browser, scheme);
+    try {
+      await person.page.goto('/');
+      const token = (name: string) =>
+        person.page.evaluate(
+          (variable) =>
+            getComputedStyle(document.documentElement).getPropertyValue(variable).trim(),
+          `--${name}`,
+        );
+      const text: [string, string][] = [
+        ['text', 'bg'],
+        ['text', 'surface'],
+        ['muted', 'bg'],
+        ['muted', 'surface'],
+        ['muted', 'ok-bg'],
+        ['accent', 'bg'],
+        ['accent', 'surface'],
+        ['accent-text', 'accent'],
+        ['danger-text', 'danger-bg'],
+        ['danger-text', 'surface'],
+        ['text', 'ok-bg'],
+        ['text', 'danger-bg'],
+      ];
+      const graphics: [string, string][] = [
+        ['control-border', 'bg'],
+        ['control-border', 'surface'],
+        ['online', 'bg'],
+        ['online', 'surface'],
+        ['online', 'ok-bg'],
+        ['danger-border', 'danger-bg'],
+        ['danger-border', 'bg'],
+        ['accent', 'bg'],
+      ];
+      for (const [foreground, back] of text) {
+        expect(
+          contrast(await token(foreground), await token(back)),
+          `${foreground} on ${back}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const [foreground, back] of graphics) {
+        expect(
+          contrast(await token(foreground), await token(back)),
+          `${foreground} on ${back}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+    } finally {
+      await person.context.close();
+    }
+  });
+}

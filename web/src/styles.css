@@ -1,32 +1,60 @@
+/*
+ * Colour tokens. Light is the default; dark applies when <html data-theme="dark"> (set by theme-init.js and the
+ * ThemeService from the saved choice or the system setting). If neither script ran, the media query below still
+ * follows the system. Every pair used for text meets WCAG AA (4.5:1); --control-border, --online and
+ * --danger-border meet 3:1 against the surfaces they sit on.
+ */
 :root {
   --bg: #f6f7fb;
   --surface: #ffffff;
   --text: #1b1f2a;
   --muted: #566074;
   --border: #cfd5e3;
+  --control-border: #6b7488;
   --accent: #2f4fd6;
   --accent-text: #ffffff;
   --danger-bg: #fdecec;
   --danger-border: #d64545;
   --danger-text: #8a1c1c;
   --ok-bg: #e7f6ec;
+  --online: #1a7f45;
   --radius: 10px;
-  color-scheme: light dark;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #14161d;
+  --surface: #1d212b;
+  --text: #eceff6;
+  --muted: #a4adc0;
+  --border: #3a4152;
+  --control-border: #8a94ab;
+  --accent: #8ea2ff;
+  --accent-text: #10131c;
+  --danger-bg: #3a1d1f;
+  --danger-border: #ef7b7b;
+  --danger-text: #ffc9c9;
+  --ok-bg: #1d3326;
+  --online: #5fd08d;
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #14161d;
     --surface: #1d212b;
     --text: #eceff6;
     --muted: #a4adc0;
     --border: #3a4152;
+    --control-border: #8a94ab;
     --accent: #8ea2ff;
     --accent-text: #10131c;
     --danger-bg: #3a1d1f;
     --danger-border: #ef7b7b;
     --danger-text: #ffc9c9;
     --ok-bg: #1d3326;
+    --online: #5fd08d;
+    color-scheme: dark;
   }
 }
 
@@ -92,9 +120,42 @@ a {
 }
 
 .site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   padding: 0.75rem 1.25rem;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.theme-toggle .theme-option {
+  border: 0;
+  border-radius: 0;
+  padding: 0.3rem 0.8rem;
+  font-size: 0.9rem;
+  background: var(--surface);
+}
+
+.theme-toggle .theme-option + .theme-option {
+  border-left: 1px solid var(--control-border);
+}
+
+.theme-toggle .theme-option[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.theme-toggle .theme-option:focus-visible {
+  outline-offset: -3px;
 }
 
 .brand {
@@ -169,16 +230,21 @@ legend {
   color: var(--muted);
 }
 
-input[type='text'],
-input[type='password'],
+input:not([type='radio'], [type='checkbox']),
+textarea,
 select {
   font: inherit;
   padding: 0.55rem 0.7rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: var(--bg);
   color: var(--text);
   width: 100%;
+}
+
+input[type='radio'],
+input[type='checkbox'] {
+  accent-color: var(--accent);
 }
 
 input[aria-invalid='true'] {
@@ -229,7 +295,7 @@ button,
   border-radius: 8px;
   padding: 0.6rem 1.1rem;
   cursor: pointer;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background: var(--surface);
   color: var(--text);
   text-decoration: none;
@@ -411,16 +477,6 @@ button:disabled {
 }
 
 /* Live presence */
-:root {
-  --online: #1a7f45;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --online: #5fd08d;
-  }
-}
-
 .dot {
   display: inline-block;
   flex: none;

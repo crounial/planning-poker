@@ -373,6 +373,8 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 - **Scope:** accessibility pass (keyboard, names, contrast, live regions for reveal), empty and error states, production config (HTTPS, cookie flags, health checks, forwarding headers), structured logging without tokens, final README for Windows dev and a future Azure App Service + Azure SQL deploy.
 - **Deliverables:** a v1 the team can actually run; still no secrets in the repo.
 - **Tests:** any new guards covered; full CI including Playwright; lint and analyzers still clean.
+- **Added by crowndog during this chunk:** a proper dark theme: follows `prefers-color-scheme` (live), a System / Light / Dark toggle in the header remembered in `localStorage` (preference only), no flash on load, WCAG AA contrast in both themes, checked by Vitest and Playwright (including axe).
+- **Delivered:** see the README sections "Themes and accessibility", "Hardening and production settings", and "Deploying to Azure". CI (a .NET job, an Angular job, and a Playwright job with a SQL Server service) is written but kept outside the repository until the push token has the `workflow` scope.
 
 **Out of these chunks (later, after a new approval):** Entra ID / Microsoft-account sign-in, Jira or Azure DevOps import, Azure deploy pipeline, Azure SignalR scale-out.
 

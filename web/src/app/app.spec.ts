@@ -1,10 +1,14 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { App } from './app';
 import { routes } from './app.routes';
+
+@Component({ template: '<p>Page</p>' })
+class Blank {}
 
 describe('App', () => {
   beforeEach(() => {
@@ -37,5 +41,23 @@ describe('App', () => {
     await harness.navigateByUrl('/nothing/here');
 
     expect(TestBed.inject(Router).url).toBe('/');
+  });
+
+  it('moves focus to the main content after navigating, but not on the first load', async () => {
+    const fixture = TestBed.createComponent(App);
+    document.body.append(fixture.nativeElement as HTMLElement);
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: '', component: Blank },
+      { path: 'other', component: Blank },
+    ]);
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+    expect(document.activeElement?.id).not.toBe('main');
+
+    await router.navigateByUrl('/other');
+    await fixture.whenStable();
+    expect(document.activeElement?.id).toBe('main');
+    (fixture.nativeElement as HTMLElement).remove();
   });
 });

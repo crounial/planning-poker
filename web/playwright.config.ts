@@ -33,6 +33,12 @@ export default defineConfig({
       url: 'http://localhost:5080/api/health',
       reuseExistingServer: true,
       timeout: 180_000,
+      // Every test is the same "client" (localhost) and creates rooms quickly, so relax the per-client limits
+      // that protect a real deployment. An API you started yourself keeps its own (default) limits.
+      env: {
+        Security__RateLimits__CreateRoomsPerMinute: '1000',
+        Security__RateLimits__RequestsPerMinute: '100000',
+      },
       stdout: 'ignore',
       stderr: 'pipe',
     },

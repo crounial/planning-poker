@@ -38,6 +38,15 @@ describe('toApiError', () => {
     expect(error.lines).toEqual(['Room not found']);
   });
 
+  it('explains a rate limit, with or without a body', () => {
+    expect(toApiError(http(429, null)).title).toBe('Too many requests');
+    const error = toApiError(
+      http(429, { title: 'Too many requests', detail: 'Slow down and try again in 12 seconds.' }),
+    );
+    expect(error.status).toBe(429);
+    expect(error.lines).toEqual(['Slow down and try again in 12 seconds.']);
+  });
+
   it('describes an unreachable server', () => {
     const error = toApiError(http(0, new ProgressEvent('error')));
 

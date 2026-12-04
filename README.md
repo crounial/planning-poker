@@ -2,7 +2,7 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 11 of 12 (history and export). A facilitator creates a room; others join as a voter or an
+**Status:** chunk 12 of 12 (hardening): version 1 is feature-complete. A facilitator creates a room; others join as a voter or an
 observer. Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit,
 reorder, skip, and select the current story, and the board follows that story. A new room still starts with
 "Story 1". Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can
@@ -13,7 +13,8 @@ can start a new round on the same story; earlier votes stay in the history. The 
 reset a countdown; when it ends the room is notified, but the cards are not revealed. Everyone can read the
 in-room history of stories and rounds. The facilitator can download a CSV or JSON export, and can close the
 room; history and exports stay available after close. Results are kept indefinitely. Observers watch but cannot
-vote. The design, data model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
+vote. The app follows the system light or dark preference, with a System / Light / Dark switch in the header.
+The design, data model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
@@ -40,6 +41,32 @@ vote. The design, data model, hosting estimates, and the chunk list are in [`doc
    [Containers with Podman](#containers-with-podman). Docker also works with the same files.
 
 Check with `dotnet --version` (expect `10.0.404`) and `node --version` (expect `v26.14.0`).
+
+## Windows quick start (PowerShell and Podman)
+
+From a fresh clone, in PowerShell at the repository root, with the [prerequisites](#prerequisites-windows)
+installed and `podman machine start` done:
+
+```powershell
+# 1. Database: a random password goes into the gitignored .env, then SQL Server starts on 127.0.0.1:1433
+$pw = 'Aa1' + (-join ((48..57) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }))
+Set-Content -Path .env -Value "MSSQL_SA_PASSWORD=$pw" -Encoding ascii
+podman compose up -d                  # wait until `podman ps` says (healthy), about 30 seconds
+
+# 2. Connection string into user secrets (outside the repo), then create the schema
+dotnet user-secrets set "ConnectionStrings:PlanningPoker" "Server=127.0.0.1,1433;Database=PlanningPoker;User ID=sa;Password=$pw;TrustServerCertificate=True;Encrypt=True" --project src/PlanningPoker.Api
+dotnet tool restore
+dotnet ef database update --project src/PlanningPoker.Infrastructure --startup-project src/PlanningPoker.Api
+
+# 3. Run: API in this terminal, Angular in a second one
+dotnet run --project src/PlanningPoker.Api --launch-profile http
+cd web; npm ci; npm start             # then open http://localhost:4200
+```
+
+Everything listens on `localhost` only. Tear down with `podman compose down -v`,
+`dotnet user-secrets clear --project src/PlanningPoker.Api`, and by deleting `.env`. The details, and what to do
+when Testcontainers cannot find Podman, are in [Containers with Podman](#containers-with-podman) and
+[Database](#database).
 
 ## Build, lint, and test
 
@@ -236,8 +263,10 @@ How identity works (there are no accounts):
   without look-alikes and are matched case-insensitively.
 - Optional room passphrases are stored as PBKDF2-SHA256 hashes (600,000 iterations, per-room salt).
 - Responses are `Cache-Control: no-store`. No tokens or hashes are logged or returned in snapshots.
-- Not yet in place (chunk 12, hardening): rate limiting of passphrase guesses, forwarded-header handling
-  behind a proxy, and production HTTPS settings.
+- Passphrase guesses are rate limited (per client and per room), every `/api` call has a per-client request limit,
+  and creating rooms has its own tighter limit. A limited call gets `429` with `Retry-After`. Forwarded
+  headers, HTTPS, and health checks are covered in
+  [Hardening and production settings](#hardening-and-production-settings).
 
 ## Voting API
 
@@ -394,7 +423,14 @@ npm run e2e            # runs web/e2e/*.e2e.ts
 Optional environment variables (PowerShell: `$env:NAME = 'value'`):
 
 - `E2E_CHROME_PATH`: use an installed Chrome or Edge instead of the downloaded Chromium.
-- `E2E_SHOTS_DIR`: also save screenshots of the voting flow to this folder.
+- `E2E_SHOTS_DIR`: also save screenshots (voting flow, history, and both colour themes) to this folder. The
+  one-time access-token panel is dismissed before each screenshot, so no token appears in them.
+
+The suite also checks the colour theme (system default, the toggle, persistence, no flash on load) and runs
+[axe](https://github.com/dequelabs/axe-core) (WCAG 2.2 A and AA rules) on every screen in both themes.
+
+Playwright starts the API with the per-client rate limits raised (all tests share one client address and create
+rooms quickly); an API you already started keeps its own limits, so a long run against it can get `429`.
 
 The tests create rooms with new codes in the local database and do not clean them up; they are only for the
 local development database.
@@ -412,6 +448,133 @@ Never commit secrets, passwords, or connection strings.
   publishes port 1433 on `127.0.0.1` only. The Testcontainers tests do not use `.env` or this container;
   they start their own container with a random password.
 
+## Themes and accessibility
+
+- **Theme:** the app follows the browser or OS preference (`prefers-color-scheme`) and reacts live if it changes
+  while the choice is **System**. The header has a **System / Light / Dark** switch (a labelled group of buttons
+  with `aria-pressed`). An explicit choice is remembered in `localStorage` under `pp-theme` (only the word
+  `light` or `dark`; choosing System removes the key). Nothing else, and never a token, goes in browser storage.
+- **No flash:** `web/public/theme-init.js` is a small same-origin script in `index.html` that sets
+  `data-theme` on `<html>` before Angular starts. It is a file rather than inline code so the Content Security
+  Policy can stay `script-src 'self'`; for the same reason production builds do not inline critical CSS.
+- **Contrast:** both palettes are CSS custom properties in `web/src/styles.css`. Text is at least 4.5:1 and
+  control borders, status dots, and focus rings are at least 3:1, checked by the Playwright tests (axe plus a
+  check of the palette values) in both themes.
+- **Keyboard and screen readers:** every control is reachable and operable by keyboard with a visible focus
+  ring, form fields have labels and described errors, there is a skip link, and the page moves focus to the main
+  content after a route change. Vote reveals, joins, and timer expiry are announced through polite live regions,
+  and errors use `role="alert"`.
+
+## Hardening and production settings
+
+All settings are in the `Security` configuration section (environment variables use `__`, for example
+`Security__RequireHttps`). The defaults suit local development; `appsettings.Production.json` switches on the
+production ones.
+
+| Setting                                    | Default | Meaning                                                                                                  |
+| ------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------- |
+| `Security:RequireHttps`                    | `false` | Redirect HTTP to HTTPS (308), send HSTS (180 days), and always mark cookies `Secure`. `true` in Production |
+| `Security:HttpsPort`                       | `443`   | Port used in the redirect                                                                                |
+| `Security:ForwardedHeaders:Enabled`        | `false` | Trust `X-Forwarded-For` and `X-Forwarded-Proto` from a reverse proxy. `true` in Production               |
+| `Security:ForwardedHeaders:AllowAnyProxy`  | `false` | Trust those headers from any sender. `true` in Production (App Service); keep the app reachable only through its front end |
+| `Security:ForwardedHeaders:KnownProxies`   | none    | Instead of any proxy: trusted proxy IP addresses (array)                                                 |
+| `Security:ForwardedHeaders:KnownNetworks`  | none    | Instead of any proxy: trusted CIDR ranges, for example `10.0.0.0/8` (array)                              |
+| `Security:RateLimits:Enabled`               | `true`  | Master switch for all rate limits                                                                        |
+| `Security:RateLimits:RequestsPerMinute`     | `600`   | All `/api` calls per client (health checks are exempt)                                                   |
+| `Security:RateLimits:CreateRoomsPerMinute`  | `20`    | `POST /api/rooms` per client                                                                             |
+| `Security:RateLimits:PassphraseFailuresPerClient` | `5` | Wrong passphrases per client and room before that client is locked out                                  |
+| `Security:RateLimits:PassphraseFailuresPerRoom`   | `100` | Wrong passphrases per room (all clients) before guessing is paused                                |
+| `Security:RateLimits:PassphraseWindowMinutes`     | `15`  | Lock-out window; a correct passphrase clears that client's count                                  |
+| `AllowedHosts`                             | `localhost` | **Set this in production** to the site's host name; the app warns at startup if it is left alone   |
+
+Notes:
+
+- **Client address:** limits are per client IP. Behind a proxy they only work if forwarded headers are enabled
+  and trusted, otherwise every user looks like the proxy. The app logs a warning at startup when
+  `RequireHttps` is on without forwarded headers, or when `AllowAnyProxy` is in use.
+- **Rate limits are in memory** and per instance. That matches the single-instance design (see
+  [Live updates](#live-updates-signalr)).
+- **Health checks:** `GET /api/health` is liveness (no database; `{"status":"ok"}`). `GET /api/health/ready`
+  is readiness: it checks that the database answers within 5 seconds and returns `200 {"status":"ok"}` or
+  `503 {"status":"unavailable"}`. Neither leaks details, both are `no-store`, both skip rate limits and the
+  HTTPS redirect (so a platform probe over HTTP works).
+- **Security headers:** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a restrictive
+  `Permissions-Policy`, and a Content Security Policy (`default-src 'self'; script-src 'self'; ...;
+  frame-ancestors 'none'` for the app, `default-src 'none'` for `/api`).
+- **Logging:** Production writes one JSON object per line to the console. Request logs hold only the method,
+  route template, status, and duration: no query strings, headers, cookies, bodies, tokens, token hashes, or
+  passphrases (a test checks this). Health probes log at `Debug`.
+- **One-folder build:** `dotnet publish src/PlanningPoker.Api -c Release -p:BuildWeb=true -o publish` also
+  runs the Angular production build and puts it in `publish/wwwroot`. The API then serves the app, deep links
+  such as `/r/ABC234` fall back to `index.html`, `index.html` is never cached and hashed assets are cached for a
+  year. Without `-p:BuildWeb=true` only the API is published.
+
+## Deploying to Azure (App Service and Azure SQL)
+
+This is a guide for a first deployment; nothing in the repository deploys for you and no secret belongs in it.
+The target is one **Linux App Service** (B1 or better, .NET 10) plus **Azure SQL Database**, as costed in
+[`docs/plan.md`](docs/plan.md). Replace the `<placeholders>`.
+
+**Important:** run exactly **one instance**. SignalR groups, presence, timers, and rate limits live in process
+memory; scaling out needs a backplane first.
+
+1. **Resources.** Create a resource group, an Azure SQL server and database, and an App Service plan (Linux) with
+   a web app on the .NET 10 runtime. On the SQL server, set a Microsoft Entra admin and allow Azure services (or
+   use a private endpoint).
+2. **Identity, no password.** Turn on the web app's **system-assigned managed identity**, then, connected as the
+   Entra admin, grant it table access only (not schema changes):
+
+   ```sql
+   CREATE USER [<web-app-name>] FROM EXTERNAL PROVIDER;
+   ALTER ROLE db_datareader ADD MEMBER [<web-app-name>];
+   ALTER ROLE db_datawriter ADD MEMBER [<web-app-name>];
+   ```
+
+3. **App settings** (Configuration > Application settings; these are environment variables and are not stored
+   in the repository):
+
+   | Name                              | Value                                                                                                                    |
+   | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+   | `ConnectionStrings__PlanningPoker` | `Server=tcp:<server>.database.windows.net,1433;Database=<database>;Authentication=Active Directory Managed Identity;Encrypt=True;` (for a user-assigned identity add `User Id=<identity-client-id>;`) |
+   | `AllowedHosts`                    | `<web-app-name>.azurewebsites.net` (and your custom domain, separated by `;`)                                            |
+   | `ASPNETCORE_ENVIRONMENT`          | `Production` (the App Service default; it turns on HTTPS, forwarded headers, and JSON logs)                              |
+
+   With the managed identity there is no password to store. If you must use a SQL login, keep the whole
+   connection string in **Key Vault** and set the app setting to a Key Vault reference
+   (`@Microsoft.KeyVault(SecretUri=...)`) with the identity allowed to read secrets. Optional tuning uses the
+   `Security__...` names from the [table above](#hardening-and-production-settings).
+4. **Web app settings.** Turn **Web sockets** on (SignalR), **Always On** on (B1 and up), **HTTPS Only** on, and
+   the minimum TLS version to 1.2. Set the **health check path** to `/api/health` (liveness). Prefer that to
+   `/api/health/ready`: a short database outage should not make the platform restart the app. Use
+   `/api/health/ready` for an availability test or alert instead. Keep the instance count at 1.
+5. **Create the schema.** The app never migrates the database itself. From a machine where you are signed in
+   as the Entra admin (`az login`), run one of:
+
+   ```powershell
+   # an idempotent script to review and run (sqlcmd, Azure Data Studio, or the portal query editor)
+   dotnet ef migrations script --idempotent --project src/PlanningPoker.Infrastructure --startup-project src/PlanningPoker.Api --output migrate.sql
+
+   # or a self-contained bundle that applies them directly; the connection string comes from your shell
+   dotnet ef migrations bundle --project src/PlanningPoker.Infrastructure --startup-project src/PlanningPoker.Api --output efbundle.exe
+   .\efbundle.exe --connection "Server=tcp:<server>.database.windows.net,1433;Database=<database>;Authentication=Active Directory Default;Encrypt=True;"
+   ```
+
+   Run it again after every release that adds a migration, before sending traffic to the new build.
+6. **Publish and deploy.**
+
+   ```powershell
+   dotnet publish src/PlanningPoker.Api -c Release -p:BuildWeb=true -o publish
+   Compress-Archive -Path publish\* -DestinationPath publish.zip -Force
+   az webapp deploy --resource-group <group> --name <web-app-name> --src-path publish.zip --type zip
+   ```
+
+7. **Check.** Open `https://<web-app-name>.azurewebsites.net/api/health/ready` (expect `{"status":"ok"}`), then
+   create a room and join it from a second browser. Look at **Log stream** for the JSON logs: startup warnings
+   name any setting still missing (`AllowedHosts`, `RequireHttps`, forwarded headers).
+
+For a custom domain, add the domain and a managed certificate in App Service and put the host name in
+`AllowedHosts`. To tighten trust in forwarded headers, replace `AllowAnyProxy` with `KnownNetworks`.
+
 ## Layout
 
 ```text
@@ -421,7 +584,7 @@ Directory.Build.props               warnings-as-errors, nullable, analyzers (all
 Directory.Packages.props            central NuGet package versions
 .editorconfig / .gitattributes      code style and line endings (LF; .sln stays CRLF)
 compose.yaml                         local SQL Server 2025 (loopback only; Podman or Docker)
-src/PlanningPoker.Api               ASP.NET Core API: /api/health, rooms (Rooms/), voting (Voting/), the SignalR hub (Realtime/)
+src/PlanningPoker.Api               ASP.NET Core API: rooms (Rooms/), voting (Voting/), the SignalR hub (Realtime/), hosting hardening and health (Hosting/)
 src/PlanningPoker.Domain            entities and enums, role permissions, join codes, token and passphrase hashing, decks and vote statistics (Voting/), CSV formula guards (Export/)
 src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migrations
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
@@ -438,6 +601,8 @@ web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt,
 web/src/app/story-list              room backlog: add, edit, reorder, skip, select current
 web/src/app/round-timer             room countdown: start, pause, reset; expiry notice only
 web/src/app/room-history            in-room history, CSV/JSON download, and close-room
+web/src/app/theme                   theme service (System / Light / Dark) and the header toggle
+web/public/theme-init.js            sets the theme before Angular starts (no flash)
 web/src/app/rooms                   API client, models, error mapping, in-memory session store,
                                     SignalR wrapper (room-hub) and live room state (room-live)
 web/e2e, web/playwright.config.ts   Playwright browser tests
@@ -445,6 +610,9 @@ web/e2e, web/playwright.config.ts   Playwright browser tests
 
 ## Continuous integration
 
-A GitHub Actions workflow (build, format/lint, and tests for .NET and Angular) is written and
-ready, but is not in the repository yet. It will be added once the GitHub token has the
-`workflow` scope required to push workflow files.
+**CI is pending.** The GitHub Actions workflow is written but is **not in this repository**, because the token
+used to push here lacks the `workflow` scope, and a workflow file cannot be pushed without it. It runs three
+jobs: .NET (restore, build with warnings as errors, `dotnet format --verify-no-changes`, tests), Angular (lint
+with no warnings, Prettier, Vitest, production build), and the Playwright suite against a SQL Server service
+container with the migrations applied. Until it is added as `.github/workflows/ci.yml`, run the commands in
+[Build, lint, and test](#build-lint-and-test) and [End-to-end tests](#end-to-end-tests) yourself before pushing.

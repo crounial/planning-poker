@@ -61,5 +61,8 @@ function flattenErrors(errors: unknown): string[] {
 }
 
 function fallbackTitle(status: number): string {
+  if (status === 429) {
+    return 'Too many requests';
+  }
   return status >= 500 ? 'The server had a problem' : 'The request failed';
 }
