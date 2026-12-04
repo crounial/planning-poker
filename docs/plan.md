@@ -4,7 +4,7 @@
 **Audience:** crowndog (Windows, America/Chicago)  
 **Status:** Planning only. No application code in this change. Approval requested on the remaining open decisions before implementation starts.  
 **Versions and prices checked:** 3 December 2026, America/Chicago.  
-**Decided by crowndog:** .NET 10 LTS, and Azure SQL Database (not the previously proposed alternative).
+**Decided by crowndog:** .NET 10 LTS, Azure SQL Database (not the previously proposed alternative), and indefinite storage of results (no automatic purge).
 
 This document is the design and a chunked implementation plan for a planning poker web app for Agile teams. The stack is the current stable Angular front end, current .NET 10 LTS ASP.NET Core back end, and Azure SQL Database for sessions and estimate results.
 
@@ -66,7 +66,7 @@ A facilitator creates a room, teammates join from a browser, the team estimates 
 | Story list | Facilitator adds, edits, reorders, and selects the current story. Manual entry in v1. |
 | Consensus and stats | After reveal: distribution, count, and — for numeric decks — average and median. Consensus when all numeric votes are equal (call out “near consensus” when they differ by one deck step). |
 | Timer | Facilitator starts, pauses, or resets a countdown. Time is broadcast over SignalR. Expiry notifies the room; it does not auto-reveal (configurable later). |
-| History | Room stays reachable by code for a retention window (default 30 days). Story-by-story results, including re-vote rounds, are stored. |
+| History | Rooms stay reachable by code. Story-by-story results, including re-vote rounds, are stored **indefinitely**. There is no automatic retention or purge job; the team can delete data manually in the database when they choose. |
 | Export | Facilitator downloads the session as CSV and JSON (story, final estimate, vote breakdown, timestamps). |
 
 ### Later (not v1, unless crowndog says otherwise)
@@ -139,7 +139,7 @@ Room
   DeckKind (Fibonacci | TShirt | Custom), CustomDeckJson (nullable),
   FacilitatorParticipantId (nullable until first join completes),
   TimerSecondsDefault, Status (Open | Closed),
-  CreatedAt, ClosesAt / RetainedUntil, ClosedAt
+  CreatedAt, ClosedAt
 
 Participant
   Id, RoomId, DisplayName, Role (Facilitator | Voter | Observer),
@@ -161,6 +161,8 @@ Vote
 `CustomDeckJson` can be `nvarchar` and mapped with EF Core’s SQL Server JSON support. Facilitator authority in v1 is a high-entropy **facilitator token** issued at room creation, stored in an HTTP-only secure cookie (and shown once so it can be saved). Participants get a participant token in the same way. Tokens are hashed at rest. This is not a user account.
 
 Vote values stay on the server when hidden; clients only receive “voted / not voted” until reveal.
+
+Rooms may be closed by the facilitator (`ClosedAt`), but they are not expired or deleted automatically. There is no `RetainedUntil` column and no purge job; historical rows remain until someone removes them manually.
 
 ---
 
@@ -230,6 +232,8 @@ Official pricing pages:
 - [Azure SignalR Service](https://azure.microsoft.com/en-us/pricing/details/signalr-service/)
 
 **Recommended v1 host:** one **Linux App Service B1** (always-on, simple WebSockets, predictable bill) serving the API + Angular, plus **Azure SQL Database Basic**. **Estimate: about $17/month** in East US ($12.41 compute + $4.83 database), plus any backup or egress beyond the usual included allowance. That is enough for personal use and small Agile teams.
+
+Because results are stored indefinitely with no purge job, the database will grow with every session. Planning-poker rows are small (rooms, stories, and votes), so typical team use should stay comfortably inside a Basic database for a long time. If size or backup storage later approaches the SKU’s limit, step up (for example to S0) or delete old rooms manually — there is no scheduled cleanup in the app.
 
 If Basic feels tight, step up to **S0** (~$12.41 + $14.52 ≈ **$27/month**). General Purpose serverless is a poor default for this always-on SignalR app: if it does not pause, a 0.5 vCore minimum is around **$190/month** in compute alone at the East US list rate above — much more than Basic or S0. Other clouds can be cheaper; they are not the default here because the stack is .NET and Azure SQL.
 
@@ -360,9 +364,9 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 
 ### Chunk 11 — History and export
 
-- **Scope:** in-room history of stories and rounds; CSV and JSON export for the facilitator; retention window enforced (default 30 days).
-- **Deliverables:** history view + download.
-- **Tests:** export contents and authorization; a test that a closed/expired room behaves as designed.
+- **Scope:** in-room history of stories and rounds; CSV and JSON export for the facilitator. Results are kept indefinitely — no retention window and no purge job.
+- **Deliverables:** history view + download. Closed rooms remain readable and exportable.
+- **Tests:** export contents and authorization; a closed room’s history remains available (nothing is auto-deleted).
 
 ### Chunk 12 — Hardening
 
@@ -376,7 +380,7 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 
 ## 14. Decisions for crowndog
 
-Decisions 1 and 3 are already decided by crowndog. Please confirm or override the remaining recommended defaults. Implementation should not start until the open items are accepted (or amended).
+Decisions 1, 3, and 9 are already decided by crowndog. Please confirm or override the remaining recommended defaults. Implementation should not start until the open items are accepted (or amended).
 
 1. **.NET line — decided by crowndog:** .NET **10.0.15 LTS** (SDK **10.0.404**), not the current STS line. Official EOL is 14 November 2028.
 2. **Front end:** **Angular 22.3.2** on **Node.js 26.14.0 LTS**, Vitest as the unit runner (CLI default).
@@ -386,5 +390,5 @@ Decisions 1 and 3 are already decided by crowndog. Please confirm or override th
 6. **Real time:** **SignalR** in-process on a single app instance. No Azure SignalR Service in v1.
 7. **Hosting:** **Azure App Service Linux B1 + Azure SQL Database Basic**, estimated **about $17/month** plus any extra backup/egress (East US list prices, see section 9). Use the official Azure SQL free offer only for early/dev cloud trials (no SLA, auto-pause and monthly caps). No deploy until you ask.
 8. **Timer expiry:** **Notify only**, do not auto-reveal.
-9. **Retention:** Room history kept **30 days** after close (or last activity), then eligible for deletion.
+9. **Retention — decided by crowndog:** Store results **indefinitely**. No automatic retention or purge job. The team will clean up the database manually when they deem it necessary.
 10. **Process:** Implement **chunk by chunk on `main`**, tests and CI green, progress report after each fast-forward push, commits as crounial. No force-push, PRs, or tags unless you approve them.
