@@ -1,4 +1,5 @@
 using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Voting;
 
 namespace PlanningPoker.Api.Rooms;
 
@@ -190,19 +191,26 @@ internal static class RoomRequestValidation
             return null;
         }
 
-        var cards = deck.Select(c => (c ?? string.Empty).Trim()).ToList();
-        if (cards.Any(c => c.Length is 0 or > MaxCardLength || c.Any(char.IsControl)))
+        var stored = new List<string>();
+        var labels = new List<string>();
+        foreach (var entry in deck)
         {
-            errors[field] = [$"Each card must be 1 to {MaxCardLength} characters."];
-            return null;
+            if (!Decks.TryParse(entry, out var card, out var written, out var error))
+            {
+                errors[field] = [error ?? $"Each card must be 1 to {MaxCardLength} characters."];
+                return null;
+            }
+
+            stored.Add(written);
+            labels.Add(card.Label);
         }
 
-        if (cards.Distinct(StringComparer.OrdinalIgnoreCase).Count() != cards.Count)
+        if (labels.Distinct(StringComparer.OrdinalIgnoreCase).Count() != labels.Count)
         {
             errors[field] = ["Cards must be distinct (ignoring case)."];
             return null;
         }
 
-        return cards;
+        return stored;
     }
 }

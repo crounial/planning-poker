@@ -554,3 +554,21 @@ button:disabled {
   border-radius: 8px;
   padding: 0.25rem 0.7rem;
 }
+
+/* Deck picker */
+.deck-picker {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  margin: 0 0 1.5rem;
+}
+
+.deck-picker h2 {
+  margin-top: 0;
+}
+
+.deck-locked {
+  color: var(--text);
+  font-weight: 600;
+}

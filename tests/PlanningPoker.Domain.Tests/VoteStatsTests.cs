@@ -164,4 +164,32 @@ public sealed class VoteStatsTests
 
         Assert.Equal(Consensus.Near, stats.Consensus);
     }
+
+    [Fact]
+    public void Average_uses_assigned_values_on_a_custom_deck_and_skips_non_numeric_cards()
+    {
+        var deck = Decks.For(DeckKind.Custom, """["S=1","M=2","L=3","?"]""");
+
+        var stats = VoteStats.Compute(deck, ["S", "L", "?"]);
+
+        Assert.Equal(3, stats.Count);
+        Assert.Equal(2, stats.NumericCount);
+        Assert.Equal(2m, stats.Average);
+        Assert.Equal(2m, stats.Median);
+        Assert.Equal(Consensus.None, stats.Consensus);
+        Assert.Equal([new CardCount("S", 1), new CardCount("L", 1), new CardCount("?", 1)], stats.Distribution);
+    }
+
+    [Fact]
+    public void A_custom_deck_with_no_numeric_cards_has_no_average()
+    {
+        var deck = Decks.For(DeckKind.Custom, """["Red","Blue"]""");
+
+        var stats = VoteStats.Compute(deck, ["Red", "Blue"]);
+
+        Assert.Null(stats.Average);
+        Assert.Null(stats.Median);
+        Assert.Equal(0, stats.NumericCount);
+        Assert.Equal(2, stats.Count);
+    }
 }

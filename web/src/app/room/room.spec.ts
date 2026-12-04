@@ -595,4 +595,46 @@ describe('RoomPage', () => {
       expect(text(fixture)).toContain('No stories yet.');
     });
   });
+
+  describe('the deck picker', () => {
+    it('is shown only to the facilitator', async () => {
+      await open();
+      await flushSnapshot();
+      // The default snapshot is Grace the voter.
+      expect(root.querySelector('app-deck-picker')).toBeNull();
+
+      hubs.last().emit('snapshot', {
+        ...snapshot,
+        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+      });
+      await settle(fixture);
+
+      expect(root.querySelector('app-deck-picker')).not.toBeNull();
+      expect(text(fixture)).toContain('blocked once anyone has voted');
+    });
+
+    it('locks the picker after a vote, and unlocks it after a re-vote', async () => {
+      await open();
+      http.expectOne('/api/rooms/ABC234').flush({
+        ...snapshot,
+        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+        participants: [
+          { ...person('p-1', 'Ada', true), role: 'Facilitator' },
+          person('p-2', 'Grace', true),
+        ],
+      });
+      await settle(fixture);
+      expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(false);
+
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
+      await settle(fixture);
+      expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(true);
+      expect(root.querySelector('.deck-locked')?.textContent).toContain('once anyone has voted');
+
+      hubs.last().emit('roundReset', { storyId: 's-1', round: 2 });
+      await settle(fixture);
+      expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(false);
+      expect(root.querySelector('.deck-locked')).toBeNull();
+    });
+  });
 });

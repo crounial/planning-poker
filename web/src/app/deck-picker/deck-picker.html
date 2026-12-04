@@ -1,0 +1,56 @@
+<section class="deck-picker" aria-labelledby="deck-picker-heading">
+  <h2 id="deck-picker-heading">Card deck</h2>
+  <p class="hint">
+    You can change the deck before anyone has voted, or after a re-vote and before the first vote of
+    the new round. A change is blocked once anyone has voted, or while a result is showing.
+  </p>
+
+  @if (blockedReason(); as reason) {
+    <p class="hint deck-locked" role="status">{{ reason }}</p>
+  }
+
+  <form [formGroup]="form" (ngSubmit)="save()" novalidate>
+    <div class="field">
+      <label for="room-deck">Deck</label>
+      <select id="room-deck" formControlName="deckKind">
+        <option value="Fibonacci">Fibonacci (0, 1, 2, 3, 5, 8, 13, 21, ?, ☕)</option>
+        <option value="TShirt">T-shirt sizes (XS, S, M, L, XL, ?, ☕)</option>
+        <option value="Custom">Custom</option>
+      </select>
+    </div>
+
+    @if (deckKind() === 'Custom') {
+      <div class="field">
+        <label for="room-custom-deck">Cards</label>
+        <input
+          id="room-custom-deck"
+          type="text"
+          formControlName="customDeck"
+          autocomplete="off"
+          placeholder="S=1, M=2, L=3, ?"
+          [attr.aria-invalid]="customDeckAttempted() && customDeckMessage() !== null"
+          aria-describedby="room-custom-deck-help room-custom-deck-error"
+        />
+        <p class="hint" id="room-custom-deck-help">
+          Comma-separated labels. A plain number counts as that value; you can also write
+          Label=number so a word has a value for the average, for example S=1, M=2, L=3.
+        </p>
+        @if (customDeckAttempted() && customDeckMessage(); as message) {
+          <p class="field-error" id="room-custom-deck-error">{{ message }}</p>
+        }
+      </div>
+    }
+
+    @if (problem().length > 0) {
+      <div class="alert" role="alert">
+        @for (line of problem(); track line) {
+          <p>{{ line }}</p>
+        }
+      </div>
+    }
+
+    <button type="submit" class="secondary" [disabled]="!canChange() || busy() || unchanged()">
+      {{ busy() ? 'Saving…' : 'Save deck' }}
+    </button>
+  </form>
+</section>

@@ -2,12 +2,13 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 7 of 12 (roles). A facilitator creates a room; others join as a voter or an observer. Everyone
-sees people join and go online live. The room estimates one story ("Story 1"): voters and the facilitator pick a
-card, votes stay hidden, and only the facilitator reveals them (or starts a re-vote). Observers watch the board
-but cannot vote. Votes and the revealed result are stored in SQL Server and survive a refresh. A deck picker,
-several stories, a timer, and exports come in later chunks. The design, data model, hosting estimates, and the
-chunk list are in [`docs/plan.md`](docs/plan.md).
+**Status:** chunk 8 of 12 (decks). A facilitator creates a room; others join as a voter or an observer. Everyone
+sees people join and go online live. The room estimates one story ("Story 1") with Fibonacci, T-shirt, or a
+custom deck (labels can carry optional numeric values, for example `S=1`). The facilitator can change the deck
+before anyone has voted, or after a re-vote and before the first vote of the new round; a change is blocked
+once anyone has voted, or while a result is showing. Votes stay hidden until the facilitator reveals them.
+Observers watch but cannot vote. Several stories, a timer, and exports come in later chunks. The design, data
+model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
@@ -264,7 +265,9 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:5080/api/rooms/$($room.code
   same `result` (every vote, plus the statistics) once the story is revealed. Vote and reveal responses are
   `Cache-Control: no-store`.
 - **Cards:** the Fibonacci deck is `0 1 2 3 5 8 13 21 ? ☕`, the T-shirt deck `XS S M L XL ? ☕`, and custom decks
-  are whatever the facilitator typed. Card labels are matched case-insensitively against the room's deck.
+  are whatever the facilitator typed. A custom card may be a label, a plain number, or `Label=number` (so a word
+  such as `S=1` has a value for the average). The board shows the labels; `S=1` is voted as `S`. Labels are
+  matched case-insensitively against the room's deck.
 - **Statistics** (`result.stats`): the distribution per card, the average (rounded to 2 places) and median of the
   numeric cards (`null` when no vote was numeric, as with T-shirt sizes), and the consensus: `Full` (two or more
   votes, all the same card), `Near` (all votes on two neighbouring numeric cards, such as 5 and 8), or `None`.
@@ -274,7 +277,9 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:5080/api/rooms/$($room.code
   earlier rounds stay in the database. The board is empty until people vote again.
 - **Changing the deck:** same validation as creating a room. Refused while anyone has voted in the current
   round, or while a revealed result is still showing (those cards have to stay valid). Allowed before the first
-  vote, or after a re-vote and before anyone votes again. The deck picker in the UI arrives in the next chunk.
+  vote, or after a re-vote and before anyone votes again. The facilitator's room page has a deck picker that
+  states this policy and disables the controls when a change is blocked. Voters and observers do not see the
+  picker.
 - **Races:** voting, revealing, re-voting and a deck change lock the story row, so a vote either lands before
   the reveal or is rejected with 409. It can never change a result after it was shown.
 - **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, and change the deck. A
@@ -368,6 +373,7 @@ web/src/app/create-room-form        create-room form
 web/src/app/join-form               join form (typed code, or the code from the room URL)
 web/src/app/room                    room page (/r/<code>): participants and live status
 web/src/app/board                   the estimation board: cards, who has voted, reveal, result
+web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt, custom)
 web/src/app/rooms                   API client, models, error mapping, in-memory session store,
                                     SignalR wrapper (room-hub) and live room state (room-live)
 web/e2e, web/playwright.config.ts   Playwright browser tests

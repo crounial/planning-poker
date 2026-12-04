@@ -53,10 +53,14 @@
         type="text"
         formControlName="customDeck"
         autocomplete="off"
-        placeholder="S, M, L, XL, ?"
+        placeholder="S=1, M=2, L=3, ?"
         [attr.aria-invalid]="customDeckAttempted() && customDeckMessage() !== null"
-        aria-describedby="create-custom-deck-error"
+        aria-describedby="create-custom-deck-help create-custom-deck-error"
       />
+      <p class="hint" id="create-custom-deck-help">
+        Comma-separated labels. A plain number counts as that value; you can also write Label=number
+        so a word has a value for the average, for example S=1, M=2, L=3.
+      </p>
       @if (customDeckAttempted() && customDeckMessage(); as message) {
         <p class="field-error" id="create-custom-deck-error">{{ message }}</p>
       }

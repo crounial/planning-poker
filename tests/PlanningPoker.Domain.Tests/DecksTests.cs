@@ -59,4 +59,51 @@ public sealed class DecksTests
     {
         Assert.Equal("XL", Decks.Find(Decks.TShirt, "xl")?.Label);
     }
+
+    public static TheoryData<string, string, string?, string> CustomCardCases() =>
+    [
+        ("S", "S", null, "S"),
+        (" 2.5 ", "2.5", "2.5", "2.5"),
+        ("S=1", "S", "1", "S=1"),
+        (" S = 2.5 ", "S", "2.5", "S=2.5"),
+        ("Huge=13", "Huge", "13", "Huge=13"),
+        ("8=8", "8", "8", "8"),
+        ("?", "?", null, "?"),
+    ];
+
+    [Theory]
+    [MemberData(nameof(CustomCardCases))]
+    public void A_custom_card_can_be_a_label_a_number_or_a_label_with_a_value(
+        string raw, string label, string? value, string stored)
+    {
+        Assert.True(Decks.TryParse(raw, out var card, out var written, out var error), error);
+        Assert.Null(error);
+        Assert.Equal(label, card.Label);
+        Assert.Equal(value is null ? null : decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture), card.Value);
+        Assert.Equal(stored, written);
+        Assert.Equal(written, Decks.Format(card));
+    }
+
+    [Theory]
+    [InlineData("S=")]
+    [InlineData("=1")]
+    [InlineData("S=nope")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void A_malformed_custom_card_is_rejected(string raw)
+    {
+        Assert.False(Decks.TryParse(raw, out _, out _, out var error));
+        Assert.False(string.IsNullOrEmpty(error));
+    }
+
+    [Fact]
+    public void Custom_deck_reads_assigned_values_and_plain_numbers()
+    {
+        var deck = Decks.For(DeckKind.Custom, """["S=1","M=2","L=3","?","2.5"]""");
+
+        Assert.Equal(["S", "M", "L", "?", "2.5"], deck.Select(c => c.Label));
+        Assert.Equal([1m, 2m, 3m, null, 2.5m], deck.Select(c => c.Value));
+        Assert.Equal("S", Decks.Find(deck, "s")?.Label);
+        Assert.Null(Decks.Find(deck, "S=1"));
+    }
 }

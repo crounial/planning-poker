@@ -83,6 +83,10 @@
         </p>
         <p class="visually-hidden" role="status" aria-live="polite">{{ live.announcement() }}</p>
 
+        @if (snapshot.you.role === 'Facilitator') {
+          <app-deck-picker [snapshot]="snapshot" />
+        }
+
         <app-board [snapshot]="snapshot" />
 
         <section aria-labelledby="participants-heading">
