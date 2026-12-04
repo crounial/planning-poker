@@ -1,0 +1,67 @@
+<section class="round-timer" aria-labelledby="timer-heading">
+  <h2 id="timer-heading">Timer</h2>
+
+  <p
+    class="timer-display"
+    [class.expired]="isExpired()"
+    role="status"
+    aria-live="polite"
+    [attr.aria-label]="'Time remaining ' + display()"
+  >
+    {{ display() }}
+  </p>
+
+  @if (isExpired()) {
+    <p class="timer-expired" role="status">Time is up. The cards have not been revealed.</p>
+  } @else if (isPaused()) {
+    <p class="hint">The timer is paused.</p>
+  } @else if (isRunning()) {
+    <p class="hint">
+      The countdown is running. It will notify the room when it ends; it will not reveal the cards.
+    </p>
+  } @else {
+    <p class="hint">
+      The facilitator can start a countdown. When it ends, the room is notified; the cards stay
+      hidden.
+    </p>
+  }
+
+  @if (isFacilitator()) {
+    <div class="timer-controls">
+      <div class="field">
+        <label for="timer-seconds">Seconds</label>
+        <input
+          id="timer-seconds"
+          type="number"
+          min="1"
+          max="3600"
+          [value]="seconds()"
+          [disabled]="busy() || isRunning() || isPaused()"
+          (input)="onSecondsInput($event)"
+        />
+      </div>
+      <div class="timer-actions">
+        <button type="button" [disabled]="busy() || isRunning()" (click)="start()">
+          {{ startLabel() }}
+        </button>
+        <button
+          type="button"
+          class="secondary"
+          [disabled]="busy() || !isRunning()"
+          (click)="pause()"
+        >
+          Pause
+        </button>
+        <button type="button" class="secondary" [disabled]="busy()" (click)="reset()">Reset</button>
+      </div>
+    </div>
+  }
+
+  @if (problem().length > 0) {
+    <div class="form-error" role="alert">
+      @for (line of problem(); track line) {
+        <p>{{ line }}</p>
+      }
+    </div>
+  }
+</section>

@@ -320,6 +320,38 @@ describe('RoomLive', () => {
       expect(live.announcement()).toBe('The story list was updated');
     });
 
+    it('replaces the countdown when the timer changes, and announces expiry', () => {
+      live.start('ABC234', voting);
+      const change = {
+        timer: {
+          status: 'Running' as const,
+          durationSeconds: 30,
+          remainingSeconds: 30,
+          endsAt: '2026-12-04T03:00:30+00:00',
+          serverNow: '2026-12-04T03:00:00+00:00',
+        },
+      };
+
+      hubs.last().emit('timerChanged', change);
+      expect(live.snapshot()?.timer.status).toBe('Running');
+      expect(live.announcement()).toBe('The timer is running');
+
+      const expired = {
+        timer: {
+          ...change.timer,
+          status: 'Expired' as const,
+          remainingSeconds: 0,
+          endsAt: change.timer.endsAt,
+        },
+      };
+      hubs.last().emit('timerExpired', expired);
+      expect(live.snapshot()?.timer.status).toBe('Expired');
+      expect(live.announcement()).toBe('Time is up');
+      const first = live.snapshot();
+      live.applyTimerChanged(expired, true);
+      expect(live.snapshot()).toBe(first);
+    });
+
     it('updates the cards when the deck changes, and ignores a repeat', () => {
       live.start('ABC234', voting);
       const change = {

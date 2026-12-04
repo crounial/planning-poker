@@ -22,6 +22,18 @@ public class Room
 
     public int TimerSecondsDefault { get; set; }
 
+    /// <summary>The current countdown. Defaults to <see cref="Rooms.TimerStatus.Idle"/>.</summary>
+    public TimerStatus TimerStatus { get; set; } = TimerStatus.Idle;
+
+    /// <summary>Length of the current (or last) countdown, in seconds.</summary>
+    public int TimerDurationSeconds { get; set; }
+
+    /// <summary>When a running countdown will end (UTC).</summary>
+    public DateTimeOffset? TimerEndsAt { get; set; }
+
+    /// <summary>Seconds left when the countdown is paused.</summary>
+    public int? TimerRemainingSeconds { get; set; }
+
     public RoomStatus Status { get; set; } = RoomStatus.Open;
 
     public DateTimeOffset CreatedAt { get; set; }

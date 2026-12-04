@@ -94,6 +94,13 @@ export const snapshot: RoomSnapshot = {
   ],
   currentStoryId: 's-1',
   result: null,
+  timer: {
+    status: 'Idle',
+    durationSeconds: 0,
+    remainingSeconds: 0,
+    endsAt: null,
+    serverNow: '2026-12-04T03:00:00+00:00',
+  },
 };
 
 /** Lets pending promise continuations and macrotasks run (a request's response, a resource reload). */

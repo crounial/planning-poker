@@ -13,6 +13,7 @@ import { RouterLink } from '@angular/router';
 import { Observable, catchError, map, of } from 'rxjs';
 import { Board } from '../board/board';
 import { DeckPicker } from '../deck-picker/deck-picker';
+import { RoundTimer } from '../round-timer/round-timer';
 import { StoryList } from '../story-list/story-list';
 import { JoinForm } from '../join-form/join-form';
 import { ApiError } from '../rooms/api-error';
@@ -40,7 +41,7 @@ function toState(error: ApiError): RoomState {
 
 @Component({
   selector: 'app-room',
-  imports: [Board, DeckPicker, JoinForm, RouterLink, StoryList],
+  imports: [Board, DeckPicker, JoinForm, RouterLink, StoryList, RoundTimer],
   templateUrl: './room.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [RoomLive],

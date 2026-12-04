@@ -27,7 +27,7 @@ internal enum RevealStatus
     NoStory,
 }
 
-internal sealed record RevealOutcome(RevealStatus Status, RevealedResult? Result = null);
+internal sealed record RevealOutcome(RevealStatus Status, RevealedResult? Result = null, TimerInfo? Timer = null);
 
 internal enum RevoteStatus
 {
@@ -38,7 +38,7 @@ internal enum RevoteStatus
     NoStory,
 }
 
-internal sealed record RevoteOutcome(RevoteStatus Status, RoundReset? Reset = null);
+internal sealed record RevoteOutcome(RevoteStatus Status, RoundReset? Reset = null, TimerInfo? Timer = null);
 
 /// <summary>
 /// Casting votes and revealing a round. Both take a row lock on the story being voted on, so a vote can never land
@@ -159,10 +159,11 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         story.Status = StoryStatus.Revealed;
         story.EstimatedAt = clock.GetUtcNow();
         story.FinalEstimate = agreed;
+        var timer = RoomService.ClearTimerIfActive(TrackedRoom(room.Id), clock.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return new RevealOutcome(RevealStatus.Revealed, await rooms.BuildResultAsync(room, story, cancellationToken));
+        return new RevealOutcome(RevealStatus.Revealed, await rooms.BuildResultAsync(room, story, cancellationToken), timer);
     }
 
     public async Task<RevoteOutcome> RevoteAsync(Room room, Participant participant, CancellationToken cancellationToken)
@@ -197,8 +198,11 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         story.Status = StoryStatus.Voting;
         story.FinalEstimate = null;
         story.EstimatedAt = null;
+        var timer = RoomService.ClearTimerIfActive(TrackedRoom(room.Id), clock.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new RevoteOutcome(RevoteStatus.Started, new RoundReset(story.Id, story.CurrentRound));
+        return new RevoteOutcome(RevoteStatus.Started, new RoundReset(story.Id, story.CurrentRound), timer);
     }
+
+    private Room TrackedRoom(Guid roomId) => db.Rooms.Local.First(r => r.Id == roomId);
 }

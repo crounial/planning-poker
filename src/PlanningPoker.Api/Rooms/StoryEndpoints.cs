@@ -176,6 +176,11 @@ internal static class StoryEndpoints
         {
             case StoryCommandStatus.Changed:
                 await hub.Clients.Group(RoomGroups.Name(room.Id)).StoriesChanged(outcome.Change!);
+                if (outcome.Timer is not null)
+                {
+                    await hub.Clients.Group(RoomGroups.Name(room.Id)).TimerChanged(new TimerChangedEvent(outcome.Timer));
+                }
+
                 return TypedResults.Ok(outcome.Change!);
             case StoryCommandStatus.NotFacilitator:
                 return TypedResults.Problem(

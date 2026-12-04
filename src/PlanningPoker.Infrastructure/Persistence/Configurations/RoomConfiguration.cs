@@ -11,6 +11,13 @@ internal sealed class RoomConfiguration : IEntityTypeConfiguration<Room>
         builder.ToTable("Rooms", table =>
         {
             table.HasCheckConstraint("CK_Rooms_TimerSecondsDefault", "[TimerSecondsDefault] >= 0");
+            table.HasCheckConstraint("CK_Rooms_TimerDurationSeconds", "[TimerDurationSeconds] >= 0");
+            table.HasCheckConstraint(
+                "CK_Rooms_TimerRemainingSeconds",
+                "[TimerRemainingSeconds] IS NULL OR [TimerRemainingSeconds] >= 0");
+            table.HasCheckConstraint(
+                "CK_Rooms_TimerStatus",
+                "[TimerStatus] IN (N'Idle', N'Running', N'Paused', N'Expired')");
             table.HasCheckConstraint(
                 "CK_Rooms_CustomDeckJson_IsJson",
                 "[CustomDeckJson] IS NULL OR ISJSON([CustomDeckJson]) = 1");
@@ -30,6 +37,11 @@ internal sealed class RoomConfiguration : IEntityTypeConfiguration<Room>
         builder.Property(r => r.CustomDeckJson).HasColumnType("nvarchar(max)");
 
         builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(r => r.TimerStatus).HasConversion<string>().HasMaxLength(16).IsRequired();
+        // Speeds the expiry worker: only running countdowns need their end time scanned.
+        builder.HasIndex(r => r.TimerEndsAt)
+            .HasDatabaseName("IX_Rooms_RunningTimerEndsAt")
+            .HasFilter("[TimerStatus] = N'Running'");
 
         // Nullable until the first join completes. NoAction avoids a delete cycle with Participants.
         builder.HasOne<Participant>()

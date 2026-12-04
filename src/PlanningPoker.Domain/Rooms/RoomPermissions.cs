@@ -18,4 +18,8 @@ public static class RoomPermissions
 
     /// <summary>Only the facilitator adds, edits, reorders, skips, or selects stories.</summary>
     public static bool CanManageStories(ParticipantRole role) => role is ParticipantRole.Facilitator;
+
+    /// <summary>Only the facilitator starts, pauses, or resets the room countdown.</summary>
+    public static bool CanControlTimer(ParticipantRole role) => role is ParticipantRole.Facilitator;
 }
+

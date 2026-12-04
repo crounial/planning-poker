@@ -7,6 +7,8 @@ import {
   RoomSnapshot,
   RoundReset,
   StoriesChangedEvent,
+  TimerChangedEvent,
+  TimerInfo,
   VoteCastEvent,
 } from './models';
 
@@ -30,7 +32,7 @@ function byJoinOrder(a: ParticipantInfo, b: ParticipantInfo): number {
  * The page starts it with the snapshot it already loaded over REST, so there is something to show at once.
  * The server then pushes a fresh `snapshot` for this participant as soon as the connection opens (and again
  * after every automatic reconnect), and small `participantJoined` / `presenceChanged` / `voteCast` / `revealed`
- * / `roundReset` / `deckChanged` / `storiesChanged` events after that. `voteCast` carries who voted, never the card.
+ * / `roundReset` / `deckChanged` / `storiesChanged` / `timerChanged` / `timerExpired` events after that. `voteCast` carries who voted, never the card.
  */
 @Injectable()
 export class RoomLive implements OnDestroy {
@@ -101,6 +103,7 @@ export class RoomLive implements OnDestroy {
           ? { ...s, status: 'Revealed', finalEstimate: result.finalEstimate }
           : s,
       ),
+      timer: idleTimer(snapshot.timer, snapshot.room.timerSecondsDefault),
     });
     this.note.set('The cards were revealed');
   }
@@ -125,6 +128,7 @@ export class RoomLive implements OnDestroy {
           ? { ...s, status: 'Voting', currentRound: reset.round, finalEstimate: null }
           : s,
       ),
+      timer: idleTimer(snapshot.timer, snapshot.room.timerSecondsDefault),
     });
     this.note.set('A new voting round has started');
   }
@@ -164,8 +168,24 @@ export class RoomLive implements OnDestroy {
       result: change.result,
       you,
       participants,
+      timer: currentChanged
+        ? idleTimer(snapshot.timer, snapshot.room.timerSecondsDefault)
+        : snapshot.timer,
     });
     this.note.set('The story list was updated');
+  }
+
+  /** Applies a countdown change from the hub or from a timer call's own response. */
+  applyTimerChanged(change: TimerChangedEvent, expired = false): void {
+    const snapshot = this.state();
+    if (snapshot === null || timerUnchanged(snapshot.timer, change.timer)) {
+      return;
+    }
+
+    this.state.set({ ...snapshot, timer: change.timer });
+    this.note.set(
+      expired || change.timer.status === 'Expired' ? 'Time is up' : timerNote(change.timer.status),
+    );
   }
 
   /** Applies a deck change from the hub or from the change-deck call's own response. */
@@ -250,6 +270,16 @@ export class RoomLive implements OnDestroy {
     connection.on('storiesChanged', (...args) => {
       if (current()) {
         this.applyStoriesChanged(args[0] as StoriesChangedEvent);
+      }
+    });
+    connection.on('timerChanged', (...args) => {
+      if (typeof args[0] === 'object' && args[0] !== null) {
+        this.applyTimerChanged(args[0] as TimerChangedEvent);
+      }
+    });
+    connection.on('timerExpired', (...args) => {
+      if (typeof args[0] === 'object' && args[0] !== null) {
+        this.applyTimerChanged(args[0] as TimerChangedEvent, true);
       }
     });
     connection.onreconnecting(() => {
@@ -360,4 +390,40 @@ function storiesUnchanged(snapshot: RoomSnapshot, change: StoriesChangedEvent): 
       story.finalEstimate === next.finalEstimate
     );
   });
+}
+
+function timerUnchanged(current: TimerInfo, next: TimerInfo): boolean {
+  return (
+    current.status === next.status &&
+    current.durationSeconds === next.durationSeconds &&
+    current.remainingSeconds === next.remainingSeconds &&
+    current.endsAt === next.endsAt
+  );
+}
+
+function timerNote(status: TimerInfo['status']): string {
+  switch (status) {
+    case 'Running':
+      return 'The timer is running';
+    case 'Paused':
+      return 'The timer was paused';
+    case 'Expired':
+      return 'Time is up';
+    default:
+      return 'The timer was reset';
+  }
+}
+
+function idleTimer(timer: TimerInfo, defaultSeconds: number): TimerInfo {
+  if (timer.status === 'Idle') {
+    return timer;
+  }
+
+  return {
+    status: 'Idle',
+    durationSeconds: defaultSeconds,
+    remainingSeconds: defaultSeconds,
+    endsAt: null,
+    serverNow: timer.serverNow,
+  };
 }

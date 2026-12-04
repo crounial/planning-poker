@@ -114,8 +114,22 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
+                    b.Property<int>("TimerDurationSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("TimerEndsAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("TimerRemainingSeconds")
+                        .HasColumnType("int");
+
                     b.Property<int>("TimerSecondsDefault")
                         .HasColumnType("int");
+
+                    b.Property<string>("TimerStatus")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
 
                     b.HasKey("Id");
 
@@ -126,11 +140,21 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("FacilitatorParticipantId");
 
+                    b.HasIndex("TimerEndsAt")
+                        .HasDatabaseName("IX_Rooms_RunningTimerEndsAt")
+                        .HasFilter("[TimerStatus] = N'Running'");
+
                     b.ToTable("Rooms", null, t =>
                         {
                             t.HasCheckConstraint("CK_Rooms_CustomDeckJson_IsJson", "[CustomDeckJson] IS NULL OR ISJSON([CustomDeckJson]) = 1");
 
+                            t.HasCheckConstraint("CK_Rooms_TimerDurationSeconds", "[TimerDurationSeconds] >= 0");
+
+                            t.HasCheckConstraint("CK_Rooms_TimerRemainingSeconds", "[TimerRemainingSeconds] IS NULL OR [TimerRemainingSeconds] >= 0");
+
                             t.HasCheckConstraint("CK_Rooms_TimerSecondsDefault", "[TimerSecondsDefault] >= 0");
+
+                            t.HasCheckConstraint("CK_Rooms_TimerStatus", "[TimerStatus] IN (N'Idle', N'Running', N'Paused', N'Expired')");
                         });
                 });
 

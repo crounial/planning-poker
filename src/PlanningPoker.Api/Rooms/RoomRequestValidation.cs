@@ -21,6 +21,9 @@ internal sealed record ValidDeck(DeckKind DeckKind, IReadOnlyList<string>? Custo
 /// <summary>Validated title and optional description for adding or editing a story.</summary>
 internal sealed record ValidStoryDraft(string Title, string? Description);
 
+/// <summary>Validated duration for starting a countdown.</summary>
+internal sealed record ValidStartTimer(int? Seconds);
+
 internal static class RoomRequestValidation
 {
     public const int MaxNameLength = 100;
@@ -302,5 +305,30 @@ internal static class RoomRequestValidation
         }
 
         return description;
+    }
+
+    /// <summary>Validates a start-timer body. An omitted duration is allowed; the service uses the room default.</summary>
+    internal static bool TryValidateStartTimer(
+        StartTimerRequest? request,
+        out ValidStartTimer? valid,
+        out Dictionary<string, string[]> errors)
+    {
+        valid = null;
+        errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (request?.Seconds is int seconds)
+        {
+            if (seconds is < RoomTimer.MinSeconds or > RoomTimer.MaxSeconds)
+            {
+                errors[nameof(StartTimerRequest.Seconds)] =
+                    [$"Seconds must be between {RoomTimer.MinSeconds} and {RoomTimer.MaxSeconds}."];
+                return false;
+            }
+
+            valid = new ValidStartTimer(seconds);
+            return true;
+        }
+
+        valid = new ValidStartTimer(null);
+        return true;
     }
 }

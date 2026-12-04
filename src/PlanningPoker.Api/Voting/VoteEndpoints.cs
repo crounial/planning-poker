@@ -120,6 +120,7 @@ internal static class VoteEndpoints
         {
             case RevealStatus.Revealed:
                 await hub.Clients.Group(RoomGroups.Name(room.Id)).Revealed(outcome.Result!);
+                await BroadcastTimerAsync(hub, room.Id, outcome.Timer);
                 return TypedResults.Ok(outcome.Result!);
             case RevealStatus.NotFacilitator:
                 return TypedResults.Problem(
@@ -172,6 +173,7 @@ internal static class VoteEndpoints
         {
             case RevoteStatus.Started:
                 await hub.Clients.Group(RoomGroups.Name(room.Id)).RoundReset(outcome.Reset!);
+                await BroadcastTimerAsync(hub, room.Id, outcome.Timer);
                 return TypedResults.Ok(outcome.Reset!);
             case RevoteStatus.NotFacilitator:
                 return TypedResults.Problem(
@@ -196,5 +198,12 @@ internal static class VoteEndpoints
             default:
                 throw new InvalidOperationException($"Unhandled re-vote status {outcome.Status}.");
         }
+    }
+
+    private static Task BroadcastTimerAsync(IHubContext<RoomHub, IRoomClient> hub, Guid roomId, TimerInfo? timer)
+    {
+        return timer is null
+            ? Task.CompletedTask
+            : hub.Clients.Group(RoomGroups.Name(roomId)).TimerChanged(new TimerChangedEvent(timer));
     }
 }

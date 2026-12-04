@@ -80,6 +80,26 @@ describe('RoomsApi', () => {
     expect((await done).round).toBe(2);
   });
 
+  it('starts the timer with POST /api/rooms/{code}/timer/start', async () => {
+    const done = firstValueFrom(api.startTimer('ABC234', 30));
+
+    const request = http.expectOne('/api/rooms/ABC234/timer/start');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ seconds: 30 });
+    request.flush({
+      timer: {
+        status: 'Running',
+        durationSeconds: 30,
+        remainingSeconds: 30,
+        endsAt: '2026-12-04T03:00:30+00:00',
+        serverNow: '2026-12-04T03:00:00+00:00',
+      },
+    });
+
+    expect((await done).timer.status).toBe('Running');
+    expect((await done).timer.durationSeconds).toBe(30);
+  });
+
   it('changes the deck with PUT /api/rooms/{code}/deck', async () => {
     const done = firstValueFrom(api.changeDeck('ABC234', { deckKind: 'TShirt' }));
 

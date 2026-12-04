@@ -6,6 +6,7 @@ export type ParticipantRole = 'Facilitator' | 'Voter' | 'Observer';
 export type JoinRole = Exclude<ParticipantRole, 'Facilitator'>;
 export type RoomStatus = 'Open' | 'Closed';
 export type StoryStatus = 'Pending' | 'Voting' | 'Revealed' | 'Skipped';
+export type TimerStatus = 'Idle' | 'Running' | 'Paused' | 'Expired';
 
 export interface CreateRoomRequest {
   name: string;
@@ -90,6 +91,24 @@ export interface RoomSnapshot {
   currentStoryId: string | null;
   /** Present once the current story is revealed. */
   result: RevealedResult | null;
+  /** The room countdown, as of serverNow. */
+  timer: TimerInfo;
+}
+
+export interface TimerInfo {
+  status: TimerStatus;
+  durationSeconds: number;
+  remainingSeconds: number;
+  endsAt: string | null;
+  serverNow: string;
+}
+
+export interface StartTimerRequest {
+  seconds?: number;
+}
+
+export interface TimerChangedEvent {
+  timer: TimerInfo;
 }
 
 export type Consensus = 'None' | 'Full' | 'Near';

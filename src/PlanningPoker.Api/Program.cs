@@ -12,6 +12,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RoomService>();
 builder.Services.AddScoped<VoteService>();
 builder.Services.AddScoped<StoryService>();
+builder.Services.AddScoped<TimerService>();
+builder.Services.AddHostedService<TimerExpiryWorker>();
 builder.Services.AddProblemDetails();
 
 // Real time: one in-process hub on a single instance (no Azure SignalR). Hub connections authenticate with the
@@ -52,6 +54,7 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapRoomEndpoints();
 app.MapVoteEndpoints();
 app.MapStoryEndpoints();
+app.MapTimerEndpoints();
 app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
 
 await app.RunAsync();

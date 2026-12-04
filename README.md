@@ -2,14 +2,16 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 9 of 12 (story list). A facilitator creates a room; others join as a voter or an observer.
-Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit, reorder,
-skip, and select the current story, and the board follows that story. A new room still starts with "Story 1".
-Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can carry optional
-numeric values, for example `S=1`). The facilitator can change the deck before anyone has voted, or after a
-re-vote and before the first vote of the new round; a change is blocked once anyone has voted, or while a
-result is showing. Votes stay hidden until the facilitator reveals them. Observers watch but cannot vote. A
-timer and exports come in later chunks. The design, data model, hosting estimates, and the chunk list are in
+**Status:** chunk 10 of 12 (re-vote and timer). A facilitator creates a room; others join as a voter or an
+observer. Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit,
+reorder, skip, and select the current story, and the board follows that story. A new room still starts with
+"Story 1". Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can
+carry optional numeric values, for example `S=1`). The facilitator can change the deck before anyone has voted,
+or after a re-vote and before the first vote of the new round; a change is blocked once anyone has voted, or
+while a result is showing. Votes stay hidden until the facilitator reveals them. After a reveal, the facilitator
+can start a new round on the same story; earlier votes stay in the history. The facilitator can start, pause, or
+reset a countdown; when it ends the room is notified, but the cards are not revealed. Observers watch but cannot
+vote. Exports come in a later chunk. The design, data model, hosting estimates, and the chunk list are in
 [`docs/plan.md`](docs/plan.md).
 
 ## Stack
@@ -238,9 +240,10 @@ How identity works (there are no accounts):
 
 ## Voting API
 
-Chunk 6 adds voting, chunk 7 adds re-vote plus a facilitator-only deck change, and chunk 9 adds the story
-list. A new room starts with one story, "Story 1", already open for votes. These endpoints need the
-participant token (cookie or `Authorization: Bearer`), like `GET /api/rooms/{code}`.
+Chunk 6 adds voting, chunk 7 adds re-vote plus a facilitator-only deck change, chunk 9 adds the story
+list, and chunk 10 adds a room countdown. A new room starts with one story, "Story 1", already open for
+votes. These endpoints need the participant token (cookie or `Authorization: Bearer`), like
+`GET /api/rooms/{code}`.
 
 ```powershell
 # Grace votes (voting again replaces her card until the reveal); then Ada, the facilitator, reveals
@@ -259,6 +262,10 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:5080/api/rooms/$($room.code
 Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/stories" -ContentType 'application/json' `
   -Body '{"title":"Login page"}' -WebSession $ada
 Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/stories/$($storyId)/select" -WebSession $ada
+
+# Ada starts a 60-second countdown (pause and reset are the same shape)
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/timer/start" -ContentType 'application/json' `
+  -Body '{"seconds":60}' -WebSession $ada
 ```
 
 | Endpoint                                     | Purpose                                                 | Success | Errors                                                                                      |
@@ -272,6 +279,9 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
 | `PUT /api/rooms/{code}/stories/order`        | Set the display order of every story (facilitator only) | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
 | `POST /api/rooms/{code}/stories/{id}/select` | Make a story current (facilitator only)                 | 200     | 401, 403, 404, 409 votes in on the current story, or closed                                 |
 | `POST /api/rooms/{code}/stories/{id}/skip`   | Skip a story (facilitator only)                         | 200     | 401, 403, 404, 409 already revealed, or closed                                              |
+| `POST /api/rooms/{code}/timer/start`         | Start or resume the countdown (facilitator only)        | 200     | 400 duration required or out of range, 401, 403, 404, 409 closed                            |
+| `POST /api/rooms/{code}/timer/pause`         | Pause a running countdown (facilitator only)            | 200     | 401, 403, 404, 409 not running or closed                                                    |
+| `POST /api/rooms/{code}/timer/reset`         | Stop the countdown and restore the default (facilitator only) | 200 | 401, 403, 404, 409 closed                                                                   |
 
 - **Hidden until the reveal:** the snapshot and the hub never contain another person's card while a round is
   open. They carry `hasVoted` per participant, and `you.vote` holds only the caller's own card. Everyone gets the
@@ -293,16 +303,24 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
   vote, or after a re-vote and before anyone votes again. The facilitator's room page has a deck picker that
   states this policy and disables the controls when a change is blocked. Voters and observers do not see the
   picker.
-- **Races:** voting, revealing, re-voting and a deck change lock the story row, so a vote either lands before
-  the reveal or is rejected with 409. It can never change a result after it was shown.
+- **Races:** voting, revealing, re-voting, a deck change, story-list edits, and timer commands lock the room
+  (and its current story), so a vote either lands before the reveal or is rejected with 409. It can never change
+  a result after it was shown.
 - **Story list:** the facilitator adds, edits, reorders, skips, and selects the current story. New stories start
   as pending and do not become current until they are selected. Selecting another story is refused while the
   current one has votes that have not been revealed; after a reveal (or a skip), the board can move on. A
   revealed story keeps its `finalEstimate` when you leave it or come back to it. Skipping the current story
   moves the board to the next pending one, if any. Everyone sees the list live (`storiesChanged`).
-- **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, change the deck, and manage
-  stories. A **voter** may only vote. An **observer** may watch the board (including the revealed result) but
-  cannot vote or change anything. The UI hides the controls a role cannot use.
+- **Timer:** the facilitator starts, pauses, or resets a countdown. `POST .../timer/start` takes an optional
+  `seconds` (1 to 3600); if it is omitted, the room's `timerSecondsDefault` is used (and is required when that
+  default is 0). Starting a paused timer resumes the remaining time. Everyone sees the state live
+  (`timerChanged`, and `timerExpired` when it reaches zero). Expiry notifies the room only — it does not reveal
+  the cards. A reveal, a re-vote, or moving the board to another story clears a running countdown. The snapshot
+  includes `timer` (status, remaining seconds, and, when running, `endsAt`) so a late joiner can keep time.
+- **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, change the deck, manage
+  stories, and control the timer. A **voter** may only vote. An **observer** may watch the board (including the
+  revealed result and the countdown) but cannot vote or change anything. The UI hides the controls a role cannot
+  use.
 
 ## Live updates (SignalR)
 
@@ -320,6 +338,8 @@ commands stay on REST.
 | `roundReset`             | To the room when the facilitator starts a new round: the story and the new round number   |
 | `deckChanged`            | To the room when the facilitator changes the deck: the kind, custom labels, and cards     |
 | `storiesChanged`         | To the room when the backlog or the current story changes: stories, current id, result    |
+| `timerChanged`           | To the room when the countdown starts, pauses, resumes, or resets                         |
+| `timerExpired`           | To the room when the countdown reaches zero (notify only; the cards stay hidden)          |
 
 - **Who may connect:** only participants of that room, with the same token REST uses: the `pp_<code>` HTTP-only
   cookie (browsers) or `Authorization: Bearer <token>`. Anyone else gets `401` from the hub's negotiate request.
@@ -394,6 +414,7 @@ web/src/app/room                    room page (/r/<code>): participants and live
 web/src/app/board                   the estimation board: cards, who has voted, reveal, result
 web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt, custom)
 web/src/app/story-list              room backlog: add, edit, reorder, skip, select current
+web/src/app/round-timer             room countdown: start, pause, reset; expiry notice only
 web/src/app/rooms                   API client, models, error mapping, in-memory session store,
                                     SignalR wrapper (room-hub) and live room state (room-live)
 web/e2e, web/playwright.config.ts   Playwright browser tests

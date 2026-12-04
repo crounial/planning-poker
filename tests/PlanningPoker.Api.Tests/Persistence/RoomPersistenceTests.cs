@@ -34,6 +34,9 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
         room.DeckKind = DeckKind.Custom;
         room.CustomDeckJson = """{"cards":["1","2","?"]}""";
         room.TimerSecondsDefault = 90;
+        room.TimerStatus = TimerStatus.Paused;
+        room.TimerDurationSeconds = 90;
+        room.TimerRemainingSeconds = 12;
         var participant = NewParticipant(room, "Ada", ParticipantRole.Facilitator);
         participant.IsConnected = true;
         participant.LeftAt = _now.AddHours(1);
@@ -72,6 +75,10 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
         Assert.Equal(DeckKind.Custom, loaded.DeckKind);
         Assert.Equal("""{"cards":["1","2","?"]}""", loaded.CustomDeckJson);
         Assert.Equal(90, loaded.TimerSecondsDefault);
+        Assert.Equal(TimerStatus.Paused, loaded.TimerStatus);
+        Assert.Equal(90, loaded.TimerDurationSeconds);
+        Assert.Equal(12, loaded.TimerRemainingSeconds);
+        Assert.Null(loaded.TimerEndsAt);
         Assert.Equal(RoomStatus.Open, loaded.Status);
         Assert.Equal(_now, loaded.CreatedAt);
         Assert.Null(loaded.ClosedAt);
@@ -259,6 +266,24 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
         negativeTimer.TimerSecondsDefault = -1;
         context.Rooms.Add(negativeTimer);
         await AssertViolatesAsync("CK_Rooms_TimerSecondsDefault", () => context.SaveChangesAsync(token));
+        context.ChangeTracker.Clear();
+
+        var negativeDuration = NewRoom("RNG003");
+        negativeDuration.TimerDurationSeconds = -1;
+        context.Rooms.Add(negativeDuration);
+        await AssertViolatesAsync("CK_Rooms_TimerDurationSeconds", () => context.SaveChangesAsync(token));
+        context.ChangeTracker.Clear();
+
+        var negativeRemaining = NewRoom("RNG004");
+        negativeRemaining.TimerRemainingSeconds = -1;
+        context.Rooms.Add(negativeRemaining);
+        await AssertViolatesAsync("CK_Rooms_TimerRemainingSeconds", () => context.SaveChangesAsync(token));
+        context.ChangeTracker.Clear();
+
+        var badStatus = NewRoom("RNG005");
+        badStatus.TimerStatus = (TimerStatus)99;
+        context.Rooms.Add(badStatus);
+        await AssertViolatesAsync("CK_Rooms_TimerStatus", () => context.SaveChangesAsync(token));
         context.ChangeTracker.Clear();
 
         var roundZero = NewRoom("RNG002");

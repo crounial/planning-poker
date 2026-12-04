@@ -39,7 +39,7 @@ public sealed record ParticipantSessionResponse(
 /// <summary>
 /// Everything one participant needs to draw the room. While a round is being voted on, other people's cards are
 /// not in here (only <see cref="ParticipantInfo.HasVoted"/>); the caller's own card is in <see cref="YouInfo.Vote"/>.
-/// <see cref="Result"/> appears once the current story is revealed.
+/// <see cref="Result"/> appears once the current story is revealed. <see cref="Timer"/> is the room countdown.
 /// </summary>
 /// <param name="Room"></param>
 /// <param name="You"></param>
@@ -47,13 +47,15 @@ public sealed record ParticipantSessionResponse(
 /// <param name="Stories"></param>
 /// <param name="CurrentStoryId">The story being estimated, or null when there is none.</param>
 /// <param name="Result"></param>
+/// <param name="Timer">The current countdown, including remaining seconds and (when running) when it ends.</param>
 public sealed record RoomSnapshot(
     RoomInfo Room,
     YouInfo You,
     IReadOnlyList<ParticipantInfo> Participants,
     IReadOnlyList<StoryInfo> Stories,
     Guid? CurrentStoryId,
-    RevealedResult? Result);
+    RevealedResult? Result,
+    TimerInfo Timer);
 
 /// <param name="Code"></param>
 /// <param name="Name"></param>
@@ -155,3 +157,23 @@ public sealed record RoundReset(Guid StoryId, int Round);
 
 /// <summary>Pushed (and returned) when the facilitator changes the room's deck.</summary>
 public sealed record DeckChangedEvent(DeckKind DeckKind, IReadOnlyList<string>? CustomDeck, IReadOnlyList<string> Cards);
+
+/// <summary>The room countdown, as of <see cref="ServerNow"/>.</summary>
+/// <param name="Status">Idle, Running, Paused, or Expired.</param>
+/// <param name="DurationSeconds">Length of the current (or last) countdown.</param>
+/// <param name="RemainingSeconds">Seconds left (0 when expired; the default length when idle).</param>
+/// <param name="EndsAt">When a running countdown will end (UTC). Null when it is not running.</param>
+/// <param name="ServerNow">The server's clock at the moment this was built, so clients can align their countdown.</param>
+public sealed record TimerInfo(
+    TimerStatus Status,
+    int DurationSeconds,
+    int RemainingSeconds,
+    DateTimeOffset? EndsAt,
+    DateTimeOffset ServerNow);
+
+/// <summary>Body of <c>POST /api/rooms/{code}/timer/start</c>. Omit <see cref="Seconds"/> to use the room default.</summary>
+/// <param name="Seconds">1 to 3600. Required when the room default is 0 (off).</param>
+public sealed record StartTimerRequest(int? Seconds);
+
+/// <summary>Pushed (and returned) when the countdown starts, pauses, resumes, resets, or expires.</summary>
+public sealed record TimerChangedEvent(TimerInfo Timer);

@@ -286,7 +286,35 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             participants,
             stories,
             current?.Id,
-            result);
+            result,
+            DescribeTimer(room, clock.GetUtcNow()));
+    }
+
+    /// <summary>Builds the countdown view from a room row, expiring it in-memory if it is already due.</summary>
+    public static TimerInfo DescribeTimer(Room room, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        RoomTimer.ExpireIfDue(room, now);
+        return new TimerInfo(
+            room.TimerStatus,
+            room.TimerDurationSeconds,
+            RoomTimer.RemainingSeconds(room, now),
+            room.TimerStatus == TimerStatus.Running ? room.TimerEndsAt : null,
+            now);
+    }
+
+    /// <summary>Clears an active countdown on a row already locked in the current transaction.</summary>
+    public static TimerInfo? ClearTimerIfActive(Room room, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        RoomTimer.ExpireIfDue(room, now);
+        if (room.TimerStatus == TimerStatus.Idle)
+        {
+            return null;
+        }
+
+        RoomTimer.Clear(room);
+        return DescribeTimer(room, now);
     }
 
     public async Task<ChangeDeckOutcome> ChangeDeckAsync(

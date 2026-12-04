@@ -14,6 +14,7 @@ import {
   RoundReset,
   StoriesChangedEvent,
   StoryDraftRequest,
+  TimerChangedEvent,
 } from './models';
 
 /**
@@ -110,6 +111,28 @@ export class RoomsApi {
         `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}/skip`,
         {},
       )
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Starts or resumes the room countdown. Facilitator only. */
+  startTimer(code: string, seconds?: number): Observable<TimerChangedEvent> {
+    const body = seconds === undefined ? {} : { seconds };
+    return this.http
+      .post<TimerChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/timer/start`, body)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Pauses a running countdown. Facilitator only. */
+  pauseTimer(code: string): Observable<TimerChangedEvent> {
+    return this.http
+      .post<TimerChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/timer/pause`, {})
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Stops the countdown and restores the room default. Facilitator only. */
+  resetTimer(code: string): Observable<TimerChangedEvent> {
+    return this.http
+      .post<TimerChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/timer/reset`, {})
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 }

@@ -15,7 +15,7 @@ internal enum StoryCommandStatus
     InvalidOrder,
 }
 
-internal sealed record StoryCommandOutcome(StoryCommandStatus Status, StoriesChangedEvent? Change = null);
+internal sealed record StoryCommandOutcome(StoryCommandStatus Status, StoriesChangedEvent? Change = null, TimerInfo? Timer = null);
 
 /// <summary>Adds, edits, reorders, skips, and selects stories in a room. Facilitator only.</summary>
 internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms, TimeProvider clock)
@@ -206,11 +206,13 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
         }
 
         tracked.CurrentStoryId = target.Id;
+        var timer = RoomService.ClearTimerIfActive(tracked, clock.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new StoryCommandOutcome(
             StoryCommandStatus.Changed,
-            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken));
+            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken),
+            timer);
     }
 
     public async Task<StoryCommandOutcome> SkipAsync(
@@ -250,7 +252,8 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
             target.Status = StoryStatus.Skipped;
         }
 
-        if (tracked.CurrentStoryId == storyId)
+        var wasCurrent = tracked.CurrentStoryId == storyId;
+        if (wasCurrent)
         {
             var next = await db.Stories
                 .Where(s => s.RoomId == room.Id && s.Id != storyId && s.Status == StoryStatus.Pending)
@@ -272,10 +275,12 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
             }
         }
 
+        var timer = wasCurrent ? RoomService.ClearTimerIfActive(tracked, clock.GetUtcNow()) : null;
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new StoryCommandOutcome(
             StoryCommandStatus.Changed,
-            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken));
+            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken),
+            timer);
     }
 }
