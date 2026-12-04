@@ -35,22 +35,27 @@ internal sealed class ApiHarness : IAsyncDisposable
 
     public string ConnectionString { get; }
 
-    public static async Task<ApiHarness> StartAsync(SqlServerFixture sql, string environment = "Development")
+    public static async Task<ApiHarness> StartAsync(
+        SqlServerFixture sql,
+        string environment = "Development",
+        IReadOnlyDictionary<string, string?>? settings = null,
+        Action<IWebHostBuilder>? configure = null)
     {
-        return Start(await sql.CreateMigratedDatabaseAsync(), environment);
+        return Start(await sql.CreateMigratedDatabaseAsync(), environment, settings, configure);
     }
 
     /// <summary>An API whose connection string points at a database that does not exist (login fails).</summary>
     public static async Task<ApiHarness> StartAgainstMissingDatabaseAsync(
         SqlServerFixture sql,
-        string environment = "Production")
+        string environment = "Production",
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         var builder = new SqlConnectionStringBuilder(await sql.CreateEmptyDatabaseAsync())
         {
             InitialCatalog = "pp_missing_" + Guid.NewGuid().ToString("N"),
             ConnectTimeout = 5,
         };
-        return Start(builder.ConnectionString, environment);
+        return Start(builder.ConnectionString, environment, settings);
     }
 
     /// <summary>A second API process-in-miniature over a database that already exists (for restart behaviour).</summary>
@@ -59,7 +64,11 @@ internal sealed class ApiHarness : IAsyncDisposable
         return Start(connectionString, environment);
     }
 
-    private static ApiHarness Start(string connectionString, string environment)
+    private static ApiHarness Start(
+        string connectionString,
+        string environment,
+        IReadOnlyDictionary<string, string?>? settings = null,
+        Action<IWebHostBuilder>? configure = null)
     {
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -67,10 +76,21 @@ internal sealed class ApiHarness : IAsyncDisposable
             // Tests create many hosts; watching appsettings with inotify quickly hits the user limit.
             builder.UseSetting("hostBuilder:reloadConfigOnChange", "false");
             builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // Tests talk plain HTTP to an in-process server, so the production HTTPS switch starts off.
+                var values = new Dictionary<string, string?>
                 {
                     [$"ConnectionStrings:{DependencyInjection.ConnectionStringName}"] = connectionString,
-                }));
+                    ["Security:RequireHttps"] = "false",
+                };
+                foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+                {
+                    values[key] = value;
+                }
+
+                configuration.AddInMemoryCollection(values);
+            });
+            configure?.Invoke(builder);
         });
         return new ApiHarness(factory, connectionString);
     }

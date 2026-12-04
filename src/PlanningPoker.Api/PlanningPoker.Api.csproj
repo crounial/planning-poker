@@ -18,8 +18,32 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PlanningPoker.Api.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\PlanningPoker.Domain\PlanningPoker.Domain.csproj" />
     <ProjectReference Include="..\PlanningPoker.Infrastructure\PlanningPoker.Infrastructure.csproj" />
   </ItemGroup>
+
+  <!--
+    `dotnet publish -c Release -p:BuildWeb=true` also builds the Angular app (web/) and ships it in wwwroot, so one
+    folder holds the whole app. Without BuildWeb the API publishes alone (the Angular dev server serves the UI).
+  -->
+  <Target Name="BuildWebApp" BeforeTargets="ComputeResolvedFilesToPublishList" Condition="'$(BuildWeb)' == 'true'">
+    <PropertyGroup>
+      <WebDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', 'web'))</WebDir>
+      <WebOutput>$([MSBuild]::NormalizeDirectory('$(WebDir)', 'dist', 'planning-poker-web', 'browser'))</WebOutput>
+    </PropertyGroup>
+    <Exec Command="npm ci" WorkingDirectory="$(WebDir)" Condition="!Exists('$(WebDir)node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="$(WebDir)" />
+    <ItemGroup>
+      <WebFile Include="$(WebOutput)**" />
+      <ResolvedFileToPublish Include="@(WebFile)">
+        <RelativePath>wwwroot/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 
 </Project>

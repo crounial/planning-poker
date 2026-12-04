@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using PlanningPoker.Api.Hosting;
 using PlanningPoker.Domain.Rooms;
 
 namespace PlanningPoker.Api.Rooms;
@@ -18,9 +20,10 @@ internal static class ParticipantAuth
         response.Cookies.Append(CookieName(code), token, new CookieOptions
         {
             HttpOnly = true,
-            // Secure whenever the request arrived over HTTPS. Chunk 12 adds forwarded-header handling so this
-            // also holds behind a TLS-terminating proxy.
-            Secure = response.HttpContext.Request.IsHttps,
+            // Secure whenever the request arrived over HTTPS (forwarded headers make that true behind a
+            // TLS-terminating proxy), and always when Security:RequireHttps is on.
+            Secure = response.HttpContext.Request.IsHttps
+                || response.HttpContext.RequestServices.GetRequiredService<IOptions<SecurityOptions>>().Value.RequireHttps,
             SameSite = SameSiteMode.Lax,
             Path = "/",
             MaxAge = CookieLifetime,

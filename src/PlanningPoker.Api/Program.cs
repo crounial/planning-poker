@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication;
+using PlanningPoker.Api.Hosting;
 using PlanningPoker.Api.Realtime;
 using PlanningPoker.Api.Rooms;
 using PlanningPoker.Api.Voting;
@@ -16,6 +17,8 @@ builder.Services.AddScoped<TimerService>();
 builder.Services.AddScoped<HistoryService>();
 builder.Services.AddHostedService<TimerExpiryWorker>();
 builder.Services.AddProblemDetails();
+builder.Services.AddPlanningPokerHardening();
+builder.Services.AddPlanningPokerHealthChecks();
 
 // Real time: one in-process hub on a single instance (no Azure SignalR). Hub connections authenticate with the
 // participant token only. REST keeps doing its own token check; the handler ignores every other path (it is
@@ -40,8 +43,14 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var app = builder.Build();
 
+app.UsePlanningPokerForwardedHeaders();
 app.UseExceptionHandler();
+app.UseSecurityHeaders();
+app.UseRequestLogging();
+app.UsePlanningPokerHttps();
 app.UseStatusCodePages();
+app.UseAngularApp();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -51,13 +60,15 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapPlanningPokerHealth();
 app.MapRoomEndpoints();
 app.MapVoteEndpoints();
 app.MapStoryEndpoints();
 app.MapTimerEndpoints();
 app.MapHistoryEndpoints();
 app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
+
+app.CheckProductionSettings();
 
 await app.RunAsync();
 

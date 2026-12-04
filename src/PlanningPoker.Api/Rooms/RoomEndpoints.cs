@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.SignalR;
+using PlanningPoker.Api.Hosting;
 using PlanningPoker.Api.Realtime;
 using PlanningPoker.Domain.Rooms;
 
@@ -21,6 +22,7 @@ internal static class RoomEndpoints
         });
 
         group.MapPost("/", CreateRoomAsync)
+            .RequireRateLimiting(HostingSetup.CreateRoomPolicy)
             .WithName("CreateRoom")
             .WithSummary("Create a room and become its facilitator.")
             .WithDescription(
@@ -82,6 +84,7 @@ internal static class RoomEndpoints
         string code,
         JoinRoomRequest? request,
         RoomService rooms,
+        PassphraseGuard guard,
         IHubContext<RoomHub, IRoomClient> hub,
         HttpContext http,
         CancellationToken cancellationToken)
@@ -91,11 +94,23 @@ internal static class RoomEndpoints
             return TypedResults.ValidationProblem(errors);
         }
 
+        var roomCode = JoinCode.Normalize(code);
+        var client = ClientAddress.Of(http);
+        if (guard.RetryAfter(roomCode, client) is { } wait)
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds));
+            http.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return TypedResults.Problem(
+                title: "Too many passphrase attempts",
+                detail: $"Too many wrong passphrases for this room. Try again in {seconds} seconds.",
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
+
         var outcome = await rooms.JoinAsync(code, valid!, cancellationToken);
         switch (outcome.Status)
         {
             case JoinStatus.Joined:
-                var roomCode = JoinCode.Normalize(code);
+                guard.RecordSuccess(roomCode, client);
                 ParticipantAuth.IssueCookie(http.Response, roomCode, outcome.Token!);
                 var joined = outcome.Participant!;
                 await hub.Clients.Group(RoomGroups.Name(joined.RoomId)).ParticipantJoined(
@@ -106,6 +121,7 @@ internal static class RoomEndpoints
             case JoinStatus.RoomNotFound:
                 return RoomNotFound();
             case JoinStatus.InvalidPassphrase:
+                guard.RecordFailure(roomCode, client);
                 return TypedResults.Problem(
                     title: "Passphrase required or incorrect",
                     detail: "This room needs its passphrase to join.",
