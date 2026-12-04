@@ -1,0 +1,435 @@
+# Azure Pipelines: build, test and deploy Planning Poker to Azure App Service (Linux) and Azure SQL on a
+# Microsoft-hosted agent. The README section "Deploy with Bicep and Azure Pipelines" has the one-time setup.
+#
+# Stages
+#   Build           lint, unit tests, a clean build, the publish zip, the EF Core migrations bundle, a Bicep check
+#   Infrastructure  optional: what-if or deploy infra/main.bicep (parameter infraMode, default skip)
+#   Deploy          migrate the database, grant the web app its database user, deploy the zip, check /api/health/ready
+#
+# No secret is in this file. Azure sign-in uses a service connection with workload identity federation (no secret).
+# The GitHub App client secret and private key live in Key Vault, never here.
+
+name: $(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    exclude:
+      - docs/*
+      - README.md
+      - LICENSE
+
+# Pull requests only build and test; the Deploy stage never runs for them.
+pr:
+  branches:
+    include:
+      - main
+
+parameters:
+  - name: deployApplication
+    displayName: Deploy the application (turn off for the very first run, so Bicep can create the resources and you can add the Key Vault secrets before the app starts)
+    type: boolean
+    default: true
+  - name: infraMode
+    displayName: Bicep (infra/main.bicep)
+    type: string
+    default: skip
+    values:
+      - skip
+      - whatIf
+      - deploy
+  - name: createResourceGroup
+    displayName: Create the resource group first (needs permission on the subscription; leave off if you created it yourself)
+    type: boolean
+    default: false
+  - name: runSqlBackedTests
+    displayName: Run the tests that start SQL Server in a container (about 6 minutes; the hosted agent has Docker)
+    type: boolean
+    default: true
+
+pool:
+  # ubuntu-latest is Ubuntu 26.04 since November 2026 (.NET 10 SDK, Node 22/24/26, Docker, Bicep and Azure CLI all
+  # preinstalled). Pin it, for example to ubuntu-24.04, if an image change ever breaks a build.
+  vmImage: ubuntu-latest
+
+variables:
+  # Optional: keep the values below (and the ones in the next comment) in a variable group instead of in this file.
+  # Create it under Pipelines > Library, then uncomment the next two lines and delete the names it defines here.
+  # - group: planning-poker-production
+
+  # Names, not secrets. Edit them here or move them to the variable group above.
+  - name: azureServiceConnection # Project settings > Service connections: an Azure Resource Manager connection with workload identity federation
+    value: planning-poker-azure
+  - name: resourceGroupName
+    value: rg-planning-poker
+  - name: location # only used when createResourceGroup is on
+    value: centralus
+  - name: webAppName # must match WEB_APP_NAME used for Bicep; the host name becomes <name>.azurewebsites.net
+    value: REPLACE-WITH-YOUR-WEB-APP-NAME
+  - name: sqlServerName # the default of infra/main.bicep
+    value: sql-$(webAppName)
+  - name: sqlDatabaseName # the default of infra/main.bicep
+    value: planningpoker
+  - name: nodeVersion # Angular 22 needs ^22.22.3 || ^24.15.0 || ^26.0.0
+    value: 22.x
+  - name: buildConfiguration
+    value: Release
+
+  # Needed only when infraMode is whatIf or deploy. Define them in the variable group or as pipeline variables (they are
+  # identifiers and names, not secrets) and leave them out of this file:
+  #   gitHubOrganization       the GitHub organization whose members may sign in
+  #   gitHubClientId           the production GitHub App's client ID
+  #   sqlAdminObjectId         object ID of the Entra group (or user) that administers the SQL server
+  #   sqlAdminLogin            display name of that group (or the user's principal name)
+  #   sqlAdminPrincipalType    optional: Group (default), User or Application
+  #   vaultOfficerObjectId     optional: a person or group that may store the two Key Vault secrets
+  #   vaultOfficerPrincipalType optional: User (default), Group or ServicePrincipal
+
+stages:
+  - stage: Build
+    displayName: Build and test
+    jobs:
+      - job: Build
+        displayName: Build, test, publish
+        timeoutInMinutes: 60
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: UseDotNet@2
+            displayName: .NET SDK from global.json
+            inputs:
+              packageType: sdk
+              useGlobalJson: true
+
+          - task: UseNode@1
+            displayName: Node.js $(nodeVersion)
+            inputs:
+              version: $(nodeVersion)
+
+          - bash: |
+              set -euo pipefail
+              dotnet --version
+              node --version
+              npm --version
+              docker --version
+            displayName: Tool versions
+
+          # ---- Angular app (web/) ----
+          - bash: npm ci
+            displayName: npm ci
+            workingDirectory: web
+
+          - bash: npm run lint
+            displayName: Lint (ng lint --max-warnings 0)
+            workingDirectory: web
+
+          - bash: npm run format:check
+            displayName: Prettier check
+            workingDirectory: web
+
+          - bash: |
+              set -euo pipefail
+              npm run build 2>&1 | tee "$(Agent.TempDirectory)/ng-build.log"
+              if grep -Eq 'WARNING|\[ERROR\]' "$(Agent.TempDirectory)/ng-build.log"; then
+                echo "##vso[task.logissue type=error]ng build reported warnings or errors (0 allowed)."
+                exit 1
+              fi
+            displayName: ng build (0 warnings)
+            workingDirectory: web
+
+          - bash: npm run test:ci
+            displayName: Vitest
+            workingDirectory: web
+
+          # Playwright (browser) tests are not run here: they need a SQL database, the API, a browser and the fake GitHub
+          # server, and they take several minutes more. Run them locally with `npm run e2e` (README, "End-to-end tests").
+
+          # ---- Infrastructure code ----
+          - bash: scripts/validate-infra.sh
+            displayName: Bicep build and lint (0 warnings)
+
+          # ---- .NET ----
+          - bash: |
+              set -euo pipefail
+              dotnet tool restore
+              dotnet restore PlanningPoker.sln
+            displayName: dotnet restore
+
+          # Warnings are already errors (Directory.Build.props); -warnaserror makes that explicit.
+          - bash: dotnet build PlanningPoker.sln -c $(buildConfiguration) --no-restore -warnaserror
+            displayName: dotnet build (warnings as errors)
+
+          - bash: dotnet format PlanningPoker.sln --verify-no-changes --no-restore
+            displayName: dotnet format --verify-no-changes
+
+          # The API tests start SQL Server 2025 in a container (Testcontainers) through the agent's Docker, exactly as
+          # they do locally. Turn runSqlBackedTests off to run only the domain tests, which need no database.
+          - ${{ if eq(parameters.runSqlBackedTests, true) }}:
+              - bash: >
+                  dotnet test --solution PlanningPoker.sln -c $(buildConfiguration) --no-build
+                  --report-xunit-trx --results-directory "$(Agent.TempDirectory)/test-results"
+                displayName: dotnet test (all tests, SQL Server in a container)
+          - ${{ else }}:
+              - bash: >
+                  dotnet test --project tests/PlanningPoker.Domain.Tests -c $(buildConfiguration) --no-build
+                  --report-xunit-trx --results-directory "$(Agent.TempDirectory)/test-results"
+                displayName: dotnet test (domain tests only)
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '**/*.trx'
+              searchFolder: $(Agent.TempDirectory)/test-results
+              mergeTestResults: true
+              testRunTitle: Planning Poker ($(Build.BuildNumber))
+              failTaskOnFailedTests: true
+
+          # ---- Package ----
+          # BuildWeb=true runs the Angular build and ships it as wwwroot next to the API, which is how the app serves the
+          # UI (see PlanningPoker.Api.csproj). The API is framework-dependent: App Service provides the .NET 10 runtime.
+          - bash: >
+              dotnet publish src/PlanningPoker.Api -c $(buildConfiguration) --no-restore -p:BuildWeb=true
+              -o "$(Build.BinariesDirectory)/publish"
+            displayName: dotnet publish (API + Angular as wwwroot)
+
+          - task: ArchiveFiles@2
+            displayName: Zip the published app
+            inputs:
+              rootFolderOrFile: $(Build.BinariesDirectory)/publish
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/web/planning-poker.zip
+              replaceExistingArchive: true
+
+          # The database is changed by this bundle, never by the app. It is self-contained (no .NET needed to run it).
+          - bash: >
+              dotnet ef migrations bundle --self-contained -r linux-x64 --configuration $(buildConfiguration)
+              --project src/PlanningPoker.Infrastructure --startup-project src/PlanningPoker.Api
+              --output "$(Build.ArtifactStagingDirectory)/migrations/efbundle" --force
+            displayName: EF Core migrations bundle (linux-x64)
+
+          # Bicep, its parameter file and the one-off grant script travel with the build, so a deployment always uses
+          # the files of the commit that was built.
+          - bash: |
+              set -euo pipefail
+              mkdir -p "$(Build.ArtifactStagingDirectory)/infra"
+              cp infra/main.bicep infra/main.bicepparam infra/bicepconfig.json infra/grant-sql-access.cs \
+                 infra/Directory.Build.props infra/Directory.Packages.props "$(Build.ArtifactStagingDirectory)/infra/"
+            displayName: Collect infra files
+
+          - publish: $(Build.ArtifactStagingDirectory)/web
+            artifact: web
+            displayName: Publish artifact web
+
+          - publish: $(Build.ArtifactStagingDirectory)/migrations
+            artifact: migrations
+            displayName: Publish artifact migrations
+
+          - publish: $(Build.ArtifactStagingDirectory)/infra
+            artifact: infra
+            displayName: Publish artifact infra
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Infrastructure (optional): infraMode = whatIf shows the changes, deploy applies them.
+  # The service connection's identity needs Contributor on the resource group and, because the template assigns Key
+  # Vault roles, Role Based Access Control Administrator (or User Access Administrator) on it. README has the steps.
+  # ---------------------------------------------------------------------------------------------------------------
+  - ${{ if ne(parameters.infraMode, 'skip') }}:
+      - stage: Infrastructure
+        displayName: Infrastructure (Bicep ${{ parameters.infraMode }})
+        dependsOn: Build
+        condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+        jobs:
+          - deployment: Infrastructure
+            displayName: Bicep ${{ parameters.infraMode }}
+            # Use the same environment as the Deploy stage below, so one approval check covers both.
+            environment: production
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - download: current
+                      artifact: infra
+
+                    - task: AzureCLI@2
+                      displayName: az deployment group ${{ parameters.infraMode }}
+                      env:
+                        INFRA_MODE: ${{ parameters.infraMode }}
+                        CREATE_RESOURCE_GROUP: ${{ parameters.createResourceGroup }}
+                        RESOURCE_GROUP: $(resourceGroupName)
+                        LOCATION: $(location)
+                        BUILD_ID: $(Build.BuildId)
+                        WEB_APP_NAME: $(webAppName)
+                        GITHUB_ORGANIZATION: $(gitHubOrganization)
+                        GITHUB_CLIENT_ID: $(gitHubClientId)
+                        SQL_ADMIN_OBJECT_ID: $(sqlAdminObjectId)
+                        SQL_ADMIN_LOGIN: $(sqlAdminLogin)
+                        SQL_ADMIN_PRINCIPAL_TYPE: $(sqlAdminPrincipalType)
+                        VAULT_OFFICER_OBJECT_ID: $(vaultOfficerObjectId)
+                        VAULT_OFFICER_PRINCIPAL_TYPE: $(vaultOfficerPrincipalType)
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        workingDirectory: $(Pipeline.Workspace)/infra
+                        inlineScript: |
+                          set -euo pipefail
+
+                          # Variables that were never defined stay as the literal text "$(name)"; treat that as empty.
+                          for name in WEB_APP_NAME GITHUB_ORGANIZATION GITHUB_CLIENT_ID SQL_ADMIN_OBJECT_ID SQL_ADMIN_LOGIN; do
+                            value="${!name}"
+                            if [ -z "$value" ] || [[ "$value" == '$('* ]] || [[ "$value" == REPLACE-* ]]; then
+                              echo "##vso[task.logissue type=error]Set the pipeline variable behind $name (README, Deploy with Bicep and Azure Pipelines)."
+                              exit 1
+                            fi
+                          done
+                          # Optional ones that were not defined: use the defaults of main.bicepparam.
+                          for name in SQL_ADMIN_PRINCIPAL_TYPE VAULT_OFFICER_OBJECT_ID VAULT_OFFICER_PRINCIPAL_TYPE; do
+                            value="${!name}"
+                            if [[ "$value" == '$('* ]]; then export "$name"=""; fi
+                          done
+                          [ -n "$SQL_ADMIN_PRINCIPAL_TYPE" ] || export SQL_ADMIN_PRINCIPAL_TYPE=Group
+                          [ -n "$VAULT_OFFICER_PRINCIPAL_TYPE" ] || export VAULT_OFFICER_PRINCIPAL_TYPE=User
+
+                          if [ "$CREATE_RESOURCE_GROUP" = "True" ]; then
+                            az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
+                          fi
+
+                          if [ "$INFRA_MODE" = "whatIf" ]; then
+                            az deployment group what-if --resource-group "$RESOURCE_GROUP" \
+                              --name "planning-poker-whatif-$BUILD_ID" --parameters main.bicepparam
+                          else
+                            az deployment group create --resource-group "$RESOURCE_GROUP" \
+                              --name planning-poker --parameters main.bicepparam \
+                              --query "properties.outputs.{webAppName:webAppName.value, url:webAppUrl.value, gitHubCallbackUrl:gitHubCallbackUrl.value, sqlServer:sqlServerFqdn.value, keyVault:keyVaultName.value}" \
+                              --output yaml
+                          fi
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Deploy. Skipped for pull requests, for other branches, and for an infraMode whatIf (a dry run).
+  # The `production` environment is created on first use; add an approval check to it under Pipelines > Environments.
+  # ---------------------------------------------------------------------------------------------------------------
+  - ${{ if and(eq(parameters.deployApplication, true), ne(parameters.infraMode, 'whatIf')) }}:
+      - stage: Deploy
+        displayName: Deploy to Azure
+        dependsOn:
+          - Build
+          - ${{ if ne(parameters.infraMode, 'skip') }}:
+              - Infrastructure
+        condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+        jobs:
+          - deployment: Deploy
+            displayName: Migrate, deploy, check
+            environment: production
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - download: current
+                      artifact: web
+                    - download: current
+                      artifact: migrations
+                    - download: current
+                      artifact: infra
+
+                    # `dotnet run` of infra/grant-sql-access.cs needs a .NET 10 SDK; the migrations bundle does not.
+                    - task: UseDotNet@2
+                      displayName: .NET 10 SDK
+                      inputs:
+                        packageType: sdk
+                        version: 10.0.x
+
+                    - bash: |
+                        set -euo pipefail
+                        for name in AZURE_SERVICE_CONNECTION WEB_APP_NAME; do
+                          value="${!name}"
+                          if [ -z "$value" ] || [[ "$value" == REPLACE-* ]]; then
+                            echo "##vso[task.logissue type=error]Set the pipeline variable behind $name in azure-pipelines.yml (or your variable group)."
+                            exit 1
+                          fi
+                        done
+                      displayName: Check the pipeline variables
+                      env:
+                        AZURE_SERVICE_CONNECTION: $(azureServiceConnection)
+                        WEB_APP_NAME: $(webAppName)
+
+                    # 1. Schema first, so the new build never meets an old database. The service connection's identity
+                    #    must be the SQL server's Entra admin (or a member of its admin group). The bundle signs in
+                    #    through `az login`'s token ("Active Directory Default"); the connection string has no secret.
+                    - task: AzureCLI@2
+                      displayName: Apply EF Core migrations
+                      env:
+                        SQL_SERVER: $(sqlServerName)
+                        SQL_DATABASE: $(sqlDatabaseName)
+                        AZURE_TOKEN_CREDENTIALS: AzureCliCredential
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          set -euo pipefail
+                          # Pipeline artifacts do not keep the executable bit.
+                          chmod +x "$(Pipeline.Workspace)/migrations/efbundle"
+                          "$(Pipeline.Workspace)/migrations/efbundle" \
+                            --connection "Server=tcp:${SQL_SERVER}.database.windows.net,1433;Database=${SQL_DATABASE};Authentication=Active Directory Default;Encrypt=True;Connection Timeout=60;"
+
+                    # 2. The web app's managed identity needs a database user. Idempotent: it only checks on every run
+                    #    after the first. The first creation needs a person or a privileged server identity, see the README.
+                    - task: AzureCLI@2
+                      displayName: Grant the web app's identity database access
+                      env:
+                        SQL_SERVER: $(sqlServerName)
+                        SQL_DATABASE: $(sqlDatabaseName)
+                        WEB_APP_NAME: $(webAppName)
+                        AZURE_TOKEN_CREDENTIALS: AzureCliCredential
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          set -euo pipefail
+                          dotnet run "$(Pipeline.Workspace)/infra/grant-sql-access.cs" -- \
+                            "${SQL_SERVER}.database.windows.net" "${SQL_DATABASE}" "${WEB_APP_NAME}"
+
+                    # 3. The code. Basic authentication to the deployment endpoint is off (Bicep), so this uses the
+                    #    service connection's Entra token.
+                    - task: AzureWebApp@1
+                      displayName: Deploy the zip to App Service
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        appType: webAppLinux
+                        appName: $(webAppName)
+                        package: $(Pipeline.Workspace)/web/planning-poker.zip
+
+                    # 4. Wait for the app to answer. /api/health/ready needs the database, and Production refuses to start
+                    #    when the GitHub settings or Key Vault references are unresolved, so a 200 proves both.
+                    - task: AzureCLI@2
+                      displayName: Check /api/health/ready
+                      env:
+                        RESOURCE_GROUP: $(resourceGroupName)
+                        WEB_APP_NAME: $(webAppName)
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          set -euo pipefail
+                          host=$(az webapp show --resource-group "$RESOURCE_GROUP" --name "$WEB_APP_NAME" --query defaultHostName --output tsv)
+                          for attempt in $(seq 1 24); do
+                            code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 "https://${host}/api/health/ready" || true)
+                            echo "Attempt ${attempt}: HTTP ${code}"
+                            if [ "$code" = "200" ]; then
+                              echo "https://${host} is up."
+                              exit 0
+                            fi
+                            sleep 15
+                          done
+                          echo "##vso[task.logissue type=error]https://${host}/api/health/ready did not answer 200 in 6 minutes."
+                          echo "Most likely: the two Key Vault secrets are missing, the web app's database user does not exist, or a setting is wrong."
+                          echo "See Log stream, or: az webapp log tail --resource-group ${RESOURCE_GROUP} --name ${WEB_APP_NAME}"
+                          exit 1

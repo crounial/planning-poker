@@ -1,0 +1,6 @@
+<Project>
+  <!--
+    Deliberately empty. It stops infra/grant-sql-access.cs (a single-file `dotnet run` program) from inheriting the
+    repository's build rules, so it behaves the same inside the repository and in a pipeline's scratch folder.
+  -->
+</Project>

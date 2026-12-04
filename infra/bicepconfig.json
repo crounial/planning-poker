@@ -1,0 +1,22 @@
+{
+  "analyzers": {
+    "core": {
+      "rules": {
+        "use-recent-api-versions": { "level": "warning" },
+        "use-recent-module-versions": { "level": "warning" },
+        "secure-secrets-in-params": { "level": "error" },
+        "outputs-should-not-contain-secrets": { "level": "error" },
+        "no-hardcoded-env-urls": { "level": "warning" },
+        "prefer-interpolation": { "level": "warning" },
+        "simplify-interpolation": { "level": "warning" },
+        "use-stable-vm-image": { "level": "warning" },
+        "no-unused-params": { "level": "warning" },
+        "no-unused-vars": { "level": "warning" },
+        "no-unnecessary-dependson": { "level": "warning" },
+        "explicit-values-for-loc-params": { "level": "warning" },
+        "use-resource-symbol-reference": { "level": "warning" },
+        "secure-parameter-default": { "level": "warning" }
+      }
+    }
+  }
+}
