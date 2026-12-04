@@ -70,12 +70,68 @@ describe('RoomsApi', () => {
     expect((error as ApiError).status).toBe(403);
   });
 
+  it('clears the hidden cards with POST /api/rooms/{code}/clear-votes', async () => {
+    const done = firstValueFrom(api.clearVotes('ABC234'));
+
+    const request = http.expectOne('/api/rooms/ABC234/clear-votes');
+    expect(request.request.method).toBe('POST');
+    request.flush({ storyId: 's-1', round: 1, roundStartedAt: '2026-12-04T03:05:00+00:00' });
+
+    expect((await done).roundStartedAt).toBe('2026-12-04T03:05:00+00:00');
+  });
+
+  it('deletes a story with DELETE /api/rooms/{code}/stories/{id}', async () => {
+    const done = firstValueFrom(api.deleteStory('ABC234', 's 2'));
+
+    const request = http.expectOne('/api/rooms/ABC234/stories/s%202');
+    expect(request.request.method).toBe('DELETE');
+    request.flush({
+      stories: [],
+      storyCounts: { active: 0, completed: 0, all: 0 },
+      currentStoryId: null,
+      result: null,
+    });
+
+    expect((await done).storyCounts.all).toBe(0);
+  });
+
+  it('pages a tab with GET /api/rooms/{code}/stories', async () => {
+    const done = firstValueFrom(api.getStories('ABC234', 'completed', 50, 25));
+
+    const request = http.expectOne((r) => r.url === '/api/rooms/ABC234/stories');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.params.get('tab')).toBe('completed');
+    expect(request.request.params.get('offset')).toBe('50');
+    expect(request.request.params.get('limit')).toBe('25');
+    request.flush({
+      items: [],
+      total: 60,
+      offset: 50,
+      limit: 25,
+      counts: { active: 1, completed: 60, all: 61 },
+    });
+
+    expect((await done).total).toBe(60);
+  });
+
+  it('maps a refused delete to an ApiError', async () => {
+    const done = firstValueFrom(api.deleteStory('ABC234', 's-2')).catch((error: unknown) => error);
+
+    http
+      .expectOne('/api/rooms/ABC234/stories/s-2')
+      .flush({ title: 'Story has votes' }, { status: 409, statusText: 'Conflict' });
+
+    const error = await done;
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+  });
+
   it('starts a re-vote with POST /api/rooms/{code}/revote', async () => {
     const done = firstValueFrom(api.revote('ABC234'));
 
     const request = http.expectOne('/api/rooms/ABC234/revote');
     expect(request.request.method).toBe('POST');
-    request.flush({ storyId: 's-1', round: 2 });
+    request.flush({ storyId: 's-1', round: 2, roundStartedAt: null });
 
     expect((await done).round).toBe(2);
   });

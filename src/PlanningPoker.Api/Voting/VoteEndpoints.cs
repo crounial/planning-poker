@@ -40,6 +40,13 @@ internal static class VoteEndpoints
                 "Clears the current cards and increments the round. Votes from earlier rounds are kept. "
                 + "The story must already be revealed.");
 
+        group.MapPost("/clear-votes", ClearVotesAsync)
+            .WithName("ClearVotes")
+            .WithSummary("Wipe the hidden cards of the current round (facilitator only).")
+            .WithDescription(
+                "Removes every card cast so far in the round that is still hidden, keeps the round number, and restarts "
+                + "the round's clock. Refused once the round is revealed (use a re-vote) and when nobody has voted.");
+
         return app;
     }
 
@@ -73,7 +80,7 @@ internal static class VoteEndpoints
         {
             case VoteStatus.Recorded:
                 await hub.Clients.Group(RoomGroups.Name(room.Id))
-                    .VoteCast(new VoteCastEvent(participant.Id, outcome.StoryId, outcome.Round));
+                    .VoteCast(new VoteCastEvent(participant.Id, outcome.StoryId, outcome.Round, outcome.LatencySeconds));
                 return TypedResults.NoContent();
             case VoteStatus.UnknownCard:
                 return TypedResults.ValidationProblem(new Dictionary<string, string[]>
@@ -197,6 +204,57 @@ internal static class VoteEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             default:
                 throw new InvalidOperationException($"Unhandled re-vote status {outcome.Status}.");
+        }
+    }
+
+    private static async Task<Results<Ok<RoundReset>, ProblemHttpResult>> ClearVotesAsync(
+        string code,
+        RoomService rooms,
+        VoteService votes,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var outcome = await votes.ClearVotesAsync(room, participant, cancellationToken);
+        switch (outcome.Status)
+        {
+            case ClearVotesStatus.Cleared:
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).RoundReset(outcome.Reset!);
+                return TypedResults.Ok(outcome.Reset!);
+            case ClearVotesStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can clear votes",
+                    detail: "Ask the facilitator to clear the cards.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case ClearVotesStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts changes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case ClearVotesStatus.AlreadyRevealed:
+                return TypedResults.Problem(
+                    title: "The cards are already showing",
+                    detail: "Votes can be cleared only while they are hidden. Start a re-vote instead.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case ClearVotesStatus.NoVotes:
+                return TypedResults.Problem(
+                    title: "No votes to clear",
+                    detail: "Nobody has voted in this round.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case ClearVotesStatus.NoStory:
+                return TypedResults.Problem(
+                    title: "Nothing to clear",
+                    detail: "There is no story open for voting.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled clear-votes status {outcome.Status}.");
         }
     }
 

@@ -44,7 +44,8 @@ public sealed record ParticipantSessionResponse(
 /// <param name="Room"></param>
 /// <param name="You"></param>
 /// <param name="Participants"></param>
-/// <param name="Stories"></param>
+/// <param name="Stories">The stories still to do plus the one on the board (the Active tab), in display order. Finished ones are paged from <c>GET /api/rooms/{code}/stories</c>.</param>
+/// <param name="StoryCounts">How many stories each tab holds.</param>
 /// <param name="CurrentStoryId">The story being estimated, or null when there is none.</param>
 /// <param name="Result"></param>
 /// <param name="Timer">The current countdown, including remaining seconds and (when running) when it ends.</param>
@@ -53,6 +54,7 @@ public sealed record RoomSnapshot(
     YouInfo You,
     IReadOnlyList<ParticipantInfo> Participants,
     IReadOnlyList<StoryInfo> Stories,
+    StoryCounts StoryCounts,
     Guid? CurrentStoryId,
     RevealedResult? Result,
     TimerInfo Timer);
@@ -91,13 +93,15 @@ public sealed record YouInfo(Guid ParticipantId, string DisplayName, Participant
 /// <param name="IsConnected"></param>
 /// <param name="JoinedAt"></param>
 /// <param name="HasVoted">Whether this participant has a card in for the current round (never which card).</param>
+/// <param name="VoteLatencySeconds">Whole seconds from the round opening to this person's current card (it moves if they change their card). Null when they have not voted or the round's start was not recorded. Never says which card.</param>
 public sealed record ParticipantInfo(
     Guid Id,
     string DisplayName,
     ParticipantRole Role,
     bool IsConnected,
     DateTimeOffset JoinedAt,
-    bool HasVoted);
+    bool HasVoted,
+    int? VoteLatencySeconds = null);
 
 /// <param name="Id"></param>
 /// <param name="Title"></param>
@@ -106,6 +110,8 @@ public sealed record ParticipantInfo(
 /// <param name="SortOrder"></param>
 /// <param name="CurrentRound"></param>
 /// <param name="FinalEstimate">Kept after a reveal when the room agreed on a numeric card.</param>
+/// <param name="VoteCount">Cards cast on this story across every round. A story with none can be deleted.</param>
+/// <param name="RoundStartedAt">When the current round opened (UTC), for a story being voted on; otherwise null.</param>
 public sealed record StoryInfo(
     Guid Id,
     string Title,
@@ -113,7 +119,25 @@ public sealed record StoryInfo(
     StoryStatus Status,
     int SortOrder,
     int CurrentRound,
-    string? FinalEstimate);
+    string? FinalEstimate,
+    int VoteCount = 0,
+    DateTimeOffset? RoundStartedAt = null);
+
+/// <summary>How many stories each tab of the stories panel holds. Active plus Completed is All.</summary>
+public sealed record StoryCounts(int Active, int Completed, int All);
+
+/// <summary>One page of stories from <c>GET /api/rooms/{code}/stories</c>.</summary>
+/// <param name="Items">The stories on this page, in display order.</param>
+/// <param name="Total">How many stories the tab holds in all.</param>
+/// <param name="Offset">Index of the first item in the tab's full list.</param>
+/// <param name="Limit">The page size that was applied.</param>
+/// <param name="Counts">Counts for every tab.</param>
+public sealed record StoryPage(
+    IReadOnlyList<StoryInfo> Items,
+    int Total,
+    int Offset,
+    int Limit,
+    StoryCounts Counts);
 
 /// <summary>Body of <c>POST /api/rooms/{code}/stories</c> and <c>PATCH /api/rooms/{code}/stories/{id}</c>.</summary>
 /// <param name="Title">Required, 1 to 200 characters after trimming.</param>
@@ -121,12 +145,13 @@ public sealed record StoryInfo(
 public sealed record StoryDraftRequest(string? Title, string? Description);
 
 /// <summary>Body of <c>PUT /api/rooms/{code}/stories/order</c>.</summary>
-/// <param name="StoryIds">Every story in the room, once each, in the new display order.</param>
+/// <param name="StoryIds">The stories to put in a new order, once each. They take over the places those stories already hold, so stories not listed (for example finished ones hidden by a tab) stay where they are.</param>
 public sealed record ReorderStoriesRequest(IReadOnlyList<Guid>? StoryIds);
 
 /// <summary>Pushed (and returned) when the backlog or the current story changes.</summary>
 public sealed record StoriesChangedEvent(
     IReadOnlyList<StoryInfo> Stories,
+    StoryCounts StoryCounts,
     Guid? CurrentStoryId,
     RevealedResult? Result);
 
@@ -134,8 +159,8 @@ public sealed record StoriesChangedEvent(
 /// <param name="Card">A card label from the room's deck. Voting again replaces the earlier card until the reveal.</param>
 public sealed record CastVoteRequest(string? Card);
 
-/// <summary>Pushed to the room when someone votes. It says who, never which card.</summary>
-public sealed record VoteCastEvent(Guid ParticipantId, Guid StoryId, int Round);
+/// <summary>Pushed to the room when someone votes. It says who and how long they took, never which card.</summary>
+public sealed record VoteCastEvent(Guid ParticipantId, Guid StoryId, int Round, int? VoteLatencySeconds = null);
 
 /// <summary>The revealed round: every card, and the statistics.</summary>
 public sealed record RevealedResult(
@@ -152,8 +177,11 @@ public sealed record RevealedVote(Guid ParticipantId, string DisplayName, string
 /// <param name="CustomDeck">2 to 20 distinct card labels. Required for Custom, not allowed otherwise.</param>
 public sealed record ChangeDeckRequest(DeckKind? DeckKind, IReadOnlyList<string>? CustomDeck);
 
-/// <summary>Pushed (and returned) when the facilitator starts a new round on the same story.</summary>
-public sealed record RoundReset(Guid StoryId, int Round);
+/// <summary>
+/// Pushed (and returned) when the facilitator starts a new round on the same story (Re-vote) or wipes the hidden
+/// cards in place (Clear votes, which keeps the round number). Either way every card is gone and the round's clock restarts.
+/// </summary>
+public sealed record RoundReset(Guid StoryId, int Round, DateTimeOffset? RoundStartedAt = null);
 
 /// <summary>Pushed (and returned) when the facilitator changes the room's deck.</summary>
 public sealed record DeckChangedEvent(DeckKind DeckKind, IReadOnlyList<string>? CustomDeck, IReadOnlyList<string> Cards);

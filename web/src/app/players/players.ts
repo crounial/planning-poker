@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { Avatar, PresenceDot } from '../avatar/avatar';
 import { ParticipantInfo, RoomSnapshot } from '../rooms/models';
-import { currentResult, currentStory } from '../rooms/room-view';
+import { currentResult, currentStory, formatLatency } from '../rooms/room-view';
 import { TimerClock } from '../timer-clock/timer-clock';
 
 interface PlayerRow {
@@ -70,7 +70,15 @@ function stateFor(
   if (person.role === 'Observer') {
     parts.push('Observing');
   } else if (hasStory) {
-    parts.push(voted ? 'Voted' : revealed ? 'No vote' : 'Waiting to vote');
+    parts.push(
+      voted
+        ? person.voteLatencySeconds === null
+          ? 'Voted'
+          : `Voted · ${formatLatency(person.voteLatencySeconds)}`
+        : revealed
+          ? 'No vote'
+          : 'Waiting to vote',
+    );
   } else if (person.isConnected) {
     parts.push('Online');
   }

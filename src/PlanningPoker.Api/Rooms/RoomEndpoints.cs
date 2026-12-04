@@ -114,7 +114,7 @@ internal static class RoomEndpoints
                 ParticipantAuth.IssueCookie(http.Response, roomCode, outcome.Token!);
                 var joined = outcome.Participant!;
                 await hub.Clients.Group(RoomGroups.Name(joined.RoomId)).ParticipantJoined(
-                    new ParticipantInfo(joined.Id, joined.DisplayName, joined.Role, joined.IsConnected, joined.JoinedAt, HasVoted: false));
+                    new ParticipantInfo(joined.Id, joined.DisplayName, joined.Role, joined.IsConnected, joined.JoinedAt, HasVoted: false, VoteLatencySeconds: null));
                 return TypedResults.Created(
                     $"/api/rooms/{roomCode}",
                     ToSession(roomCode, outcome.Participant!, outcome.Token!));

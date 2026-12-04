@@ -31,5 +31,11 @@ public class Story
 
     public DateTimeOffset? EstimatedAt { get; set; }
 
+    /// <summary>
+    /// When the current voting round opened (UTC): the story was selected, a re-vote began, or the cards were cleared.
+    /// Null for a story that is not being voted on, and for rounds that began before this was recorded.
+    /// </summary>
+    public DateTimeOffset? RoundStartedAt { get; set; }
+
     public ICollection<Vote> Votes { get; } = [];
 }

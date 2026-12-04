@@ -2,9 +2,9 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 12 of 12 (hardening): version 1 is feature-complete. A facilitator creates a room; others join as a voter or an
+**Status:** chunk 12 of 12 (hardening): version 1 is feature-complete; the room redesign is at chunk 3 of 4 (API extras: delete, Clear votes, vote times, story paging). A facilitator creates a room; others join as a voter or an
 observer. Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit,
-reorder, skip, and select the current story, and the board follows that story. A new room still starts with
+reorder, skip, delete (if nobody has voted on it), and select the current story, and the board follows that story. A new room still starts with
 "Story 1". Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can
 carry optional numeric values, for example `S=1`). The facilitator can change the deck before anyone has voted,
 or after a re-vote and before the first vote of the new round; a change is blocked once anyone has voted, or
@@ -308,10 +308,13 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
 | `POST /api/rooms/{code}/votes`               | Cast or replace your card for the current round               | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed    |
 | `POST /api/rooms/{code}/reveal`              | Reveal the round (facilitator only)                           | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed       |
 | `POST /api/rooms/{code}/revote`              | Start a new round on the same story (facilitator only)        | 200     | 401, 403 not the facilitator, 404, 409 still hidden, no revealed story, or room closed      |
+| `POST /api/rooms/{code}/clear-votes`         | Wipe the hidden cards of the current round (facilitator only) | 200     | 401, 403 not the facilitator, 404, 409 nothing to clear, already revealed, no story, closed |
 | `PUT /api/rooms/{code}/deck`                 | Change the room's card deck (facilitator only)                | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 votes in / result showing, or closed |
 | `POST /api/rooms/{code}/stories`             | Add a pending story (facilitator only)                        | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 closed                               |
 | `PATCH /api/rooms/{code}/stories/{id}`       | Edit title and description (facilitator only)                 | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
-| `PUT /api/rooms/{code}/stories/order`        | Set the display order of every story (facilitator only)       | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
+| `PUT /api/rooms/{code}/stories/order`        | Put some or all stories in a new order (facilitator only)     | 200     | 400 empty, repeated or unknown ids, 401, 403, 404, 409 closed                               |
+| `GET /api/rooms/{code}/stories`              | One page of a tab: `tab`, `offset`, `limit` (any participant) | 200     | 400 bad `tab`, `offset` or `limit`, 401, 404                                                |
+| `DELETE /api/rooms/{code}/stories/{id}`      | Delete a story that has no votes (facilitator only)           | 200     | 401, 403, 404, 409 the story has votes (any round), or closed                               |
 | `POST /api/rooms/{code}/stories/{id}/select` | Make a story current (facilitator only)                       | 200     | 401, 403, 404, 409 votes in on the current story, or closed                                 |
 | `POST /api/rooms/{code}/stories/{id}/skip`   | Skip a story (facilitator only)                               | 200     | 401, 403, 404, 409 already revealed, or closed                                              |
 | `POST /api/rooms/{code}/timer/start`         | Start or resume the countdown (facilitator only)              | 200     | 400 duration required or out of range, 401, 403, 404, 409 closed                            |
@@ -345,11 +348,31 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
 - **Races:** voting, revealing, re-voting, a deck change, story-list edits, and timer commands lock the room
   (and its current story), so a vote either lands before the reveal or is rejected with 409. It can never change
   a result after it was shown.
-- **Story list:** the facilitator adds, edits, reorders, skips, and selects the current story. New stories start
+- **Story list:** the facilitator adds, edits, reorders, skips, deletes, and selects the current story. New stories start
   as pending and do not become current until they are selected. Selecting another story is refused while the
   current one has votes that have not been revealed; after a reveal (or a skip), the board can move on. A
   revealed story keeps its `finalEstimate` when you leave it or come back to it. Skipping the current story
   moves the board to the next pending one, if any. Everyone sees the list live (`storiesChanged`).
+- **Tabs, counts and paging (redesign chunk 3):** the snapshot and `storiesChanged` carry only the **Active**
+  stories (pending, voting, and the story on the board) plus `storyCounts` (`active`, `completed`, `all`).
+  Finished stories (revealed or skipped, and not on the board) are read from
+  `GET /api/rooms/{code}/stories?tab=active|completed|all&offset=0&limit=50` (limit 1 to 100), which answers
+  `{ items, total, offset, limit, counts }` in display order and is never cached. Every story carries
+  `voteCount` (cards cast in any round).
+- **Reorder:** `PUT .../stories/order` takes any list of the room's stories, once each. They take over the
+  places those stories already hold, in the order given, so a tab that shows only some stories can reorder them
+  and leave the others where they are. Listing every story still sets the whole order.
+- **Delete:** only a story nobody has voted on, in any round, can be deleted; otherwise 409 (skip it to take it
+  off the list; its votes stay in the history). Deleting the story on the board promotes the next pending one
+  (as Skip does) and clears the countdown.
+- **Clear votes:** wipes the cards of the round that is still hidden, in place: the round number stays, the
+  round's clock restarts and the countdown is left alone. It is refused once the cards are revealed (use
+  Re-vote, which keeps the old cards in the history) and when nobody has voted. Everyone gets `roundReset`
+  with the same round number.
+- **Vote times:** each story records `roundStartedAt` (when its round opened: it was selected, re-voted, cleared,
+  or promoted). A participant's `voteLatencySeconds` is the whole seconds from then to their current card (it
+  follows a changed card), or null when they have not voted or the start was not recorded (a round that began
+  before migration `AddStoryRoundStartedAt`). `voteCast` carries it too. It says how long, never which card.
 - **Timer:** the facilitator starts, pauses, or resets a countdown. `POST .../timer/start` takes an optional
   `seconds` (1 to 3600); if it is omitted, the room's `timerSecondsDefault` is used (and is required when that
   default is 0). Starting a paused timer resumes the remaining time. Everyone sees the state live
@@ -383,11 +406,11 @@ commands stay on REST.
 | `snapshot`               | To one connection, right after it connects or reconnects: the room as that person sees it |
 | `participantJoined`      | To the room when someone joins through `POST /api/rooms/{code}/join`                      |
 | `presenceChanged`        | To the room when a participant's first connection opens or their last one closes          |
-| `voteCast`               | To the room when someone votes: who and which round, never the card                       |
+| `voteCast`               | To the room when someone votes: who, which round and how long it took, never the card     |
 | `revealed`               | To the room when the facilitator reveals: every vote and the statistics                   |
-| `roundReset`             | To the room when the facilitator starts a new round: the story and the new round number   |
+| `roundReset`             | To the room on a re-vote or Clear votes: the story, the round number, the round's start   |
 | `deckChanged`            | To the room when the facilitator changes the deck: the kind, custom labels, and cards     |
-| `storiesChanged`         | To the room when the backlog or the current story changes: stories, current id, result    |
+| `storiesChanged`         | To the room when the backlog changes: Active stories, tab counts, current id, result      |
 | `timerChanged`           | To the room when the countdown starts, pauses, resumes, or resets                         |
 | `timerExpired`           | To the room when the countdown reaches zero (notify only; the cards stay hidden)          |
 | `roomClosed`             | To the room when the facilitator closes the room                                          |
@@ -457,8 +480,8 @@ status sidebar:
 - **Board:** the room name, the story being estimated, and the deck as playing cards (five across, three on a
   phone; the coffee card is a cup icon labelled C). After the flip the cards show how many votes each got.
 - **Sidebar (about 310 px, below the board on a phone):** a status banner ("Waiting on N players to vote"), the
-  facilitator's **Flip cards / Re-vote**, **Reset timer** and **Skip story** buttons, the **Players** list with
-  the round clock, and a collapsible **Invite a teammate** panel. A player's dot is green when they are online
+  facilitator's button grid (**Reset timer**, **Flip cards** or **Re-vote**, **Clear votes**, **Skip story**), the
+  **Players** list (a vote shows "Voted · 12s", how long the card took) with the round clock, and a collapsible **Invite a teammate** panel. A player's dot is green when they are online
   and have voted (or are an observer), red when an online voter has not voted, and grey when offline; the state
   is also written as text, so colour is never the only signal.
 - **Settings:** a dialog opened from the room header. The facilitator finds the deck, the round timer (start,
@@ -470,7 +493,12 @@ status sidebar:
   story; **Edit** reuses it. Click a row to choose it, then **Move up / Move down**, **Edit**,
   **Estimate this story** or **Skip**. Rows can also be dragged by their handle, and the handle takes the up and
   down arrow keys. Dragging inside a tab keeps the stories the tab hides in place. Everyone else sees the list,
-  the tabs and the accent, read-only. Deleting a story and paging come with the API work in chunk 3.
+  the tabs and the accent, read-only.
+- **Delete and paging (redesign chunk 3):** **Delete** asks for confirmation and is enabled for a story with no
+  votes (a story with votes says to skip it instead). The tab counts come from the server. Active is part of the
+  room; **Completed** and **All** load 50 at a time, show "Showing 50 of 120", fetch the next page as the list
+  scrolls (or from **Load more**), and reload what is loaded when the list changes. Moving a row there sends only
+  the rows it shows.
 
 ## Themes and accessibility
 
@@ -622,7 +650,7 @@ web/src/app/join-form               join form (typed code, or the code from the 
 web/src/app/room                    room page (/r/<code>): participants and live status
 web/src/app/board                   the estimation board: cards, who has voted, reveal, result
 web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt, custom)
-web/src/app/story-list              stories panel: tabs, virtual list, drag and Move buttons, skip, select current
+web/src/app/story-list              stories panel: tabs, paged virtual list, drag and Move buttons, skip, delete, select current
 web/src/app/story-dialog            the New / Edit story dialog
 web/src/app/modal                   the directive that makes a native <dialog> modal (Settings and story dialogs)
 web/src/app/round-timer             room countdown: start, pause, reset; expiry notice only

@@ -62,7 +62,7 @@ public sealed class StoryApiTests(SqlServerFixture sql)
     }
 
     [Fact]
-    public async Task Reorder_rejects_a_list_that_is_not_every_story_once()
+    public async Task Reorder_rejects_an_empty_repeated_or_unknown_list()
     {
         var (api, ada, _, _) = await OpenAsync();
         await using var _ = api;
@@ -70,13 +70,16 @@ public sealed class StoryApiTests(SqlServerFixture sql)
         (await ApiHarness.AddStoryAsync(facilitator, ada.Code, new { title = "Two" }, Token)).EnsureSuccessStatusCode();
         var first = Assert.Single((await SnapshotAsync(api, ada)).Stories.Take(1)).Id;
 
-        using var missing = await ApiHarness.ReorderStoriesAsync(
-            facilitator, ada.Code, new { storyIds = new[] { first } }, Token);
-        using var extra = await ApiHarness.ReorderStoriesAsync(
+        using var empty = await ApiHarness.ReorderStoriesAsync(
+            facilitator, ada.Code, new { storyIds = Array.Empty<Guid>() }, Token);
+        using var repeated = await ApiHarness.ReorderStoriesAsync(
+            facilitator, ada.Code, new { storyIds = new[] { first, first } }, Token);
+        using var unknown = await ApiHarness.ReorderStoriesAsync(
             facilitator, ada.Code, new { storyIds = new[] { first, Guid.NewGuid() } }, Token);
 
-        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, extra.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, repeated.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
     }
 
     [Fact]
@@ -120,23 +123,30 @@ public sealed class StoryApiTests(SqlServerFixture sql)
         var moved = await ApiHarness.ReadAsync<StoriesChangedEvent>(midVote, Token);
         Assert.Equal(second.Id, moved.CurrentStoryId);
         Assert.Null(moved.Result);
-        Assert.Equal(StoryStatus.Revealed, moved.Stories[0].Status);
-        Assert.Equal("5", moved.Stories[0].FinalEstimate);
-        Assert.Equal(StoryStatus.Voting, moved.Stories[1].Status);
+        // The finished story leaves the Active list; it is on the Completed tab with its estimate.
+        var movedStory = Assert.Single(moved.Stories);
+        Assert.Equal(second.Id, movedStory.Id);
+        Assert.Equal(StoryStatus.Voting, movedStory.Status);
+        Assert.Equal(new StoryCounts(1, 1, 2), moved.StoryCounts);
+        var completed = Assert.Single((await PageAsync(api, ada, "completed")).Items);
+        Assert.Equal(first.Id, completed.Id);
+        Assert.Equal(StoryStatus.Revealed, completed.Status);
+        Assert.Equal("5", completed.FinalEstimate);
 
         var graceView = await SnapshotAsync(api, grace);
         Assert.Equal(second.Id, graceView.CurrentStoryId);
         Assert.Null(graceView.Result);
         Assert.Null(graceView.You.Vote);
         Assert.All(graceView.Participants, p => Assert.False(p.HasVoted));
-        Assert.Equal("5", graceView.Stories[0].FinalEstimate);
+        Assert.Equal("5", Assert.Single((await PageAsync(api, grace, "completed")).Items).FinalEstimate);
 
         (await ApiHarness.VoteAsync(facilitator, ada.Code, "8", Token)).EnsureSuccessStatusCode();
         (await ApiHarness.VoteAsync(voter, ada.Code, "8", Token)).EnsureSuccessStatusCode();
         (await ApiHarness.RevealAsync(facilitator, ada.Code, Token)).EnsureSuccessStatusCode();
         var done = await SnapshotAsync(api, ada);
-        Assert.Equal("5", done.Stories[0].FinalEstimate);
-        Assert.Equal("8", done.Stories[1].FinalEstimate);
+        var everything = (await PageAsync(api, ada, "all")).Items;
+        Assert.Equal(["5", "8"], everything.Select(s => s.FinalEstimate));
+        Assert.Equal("8", Assert.Single(done.Stories).FinalEstimate);
         Assert.Equal(second.Id, done.CurrentStoryId);
         Assert.Equal("8", done.Result!.FinalEstimate);
     }
@@ -199,10 +209,14 @@ public sealed class StoryApiTests(SqlServerFixture sql)
         using var skipped = await ApiHarness.SkipStoryAsync(facilitator, ada.Code, start.Stories[0].Id, Token);
         skipped.EnsureSuccessStatusCode();
         var change = await ApiHarness.ReadAsync<StoriesChangedEvent>(skipped, Token);
-        Assert.Equal(StoryStatus.Skipped, change.Stories[0].Status);
-        Assert.Null(change.Stories[0].FinalEstimate);
+        var skippedStory = Assert.Single((await PageAsync(api, ada, "completed")).Items);
+        Assert.Equal(start.Stories[0].Id, skippedStory.Id);
+        Assert.Equal(StoryStatus.Skipped, skippedStory.Status);
+        Assert.Null(skippedStory.FinalEstimate);
         Assert.Equal(start.Stories[1].Id, change.CurrentStoryId);
-        Assert.Equal(StoryStatus.Voting, change.Stories[1].Status);
+        var board = Assert.Single(change.Stories);
+        Assert.Equal(start.Stories[1].Id, board.Id);
+        Assert.Equal(StoryStatus.Voting, board.Status);
         Assert.Null(change.Result);
     }
 
@@ -308,6 +322,16 @@ public sealed class StoryApiTests(SqlServerFixture sql)
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);
+    }
+
+    private static async Task<StoryPage> PageAsync(
+        ApiHarness api, ParticipantSessionResponse who, string tab, int offset = 0, int limit = 50)
+    {
+        using var client = api.CreateClientFor(who);
+        using var response = await ApiHarness.ListStoriesAsync(
+            client, who.Code, $"?tab={tab}&offset={offset}&limit={limit}", Token);
+        response.EnsureSuccessStatusCode();
+        return await ApiHarness.ReadAsync<StoryPage>(response, Token);
     }
 
     private static async Task<RoomSnapshot> SnapshotAsync(ApiHarness api, ParticipantSessionResponse who)

@@ -261,6 +261,26 @@ internal sealed class ApiHarness : IAsyncDisposable
         return client.PostAsync($"/api/rooms/{code}/stories/{storyId}/skip", content: null, cancellationToken);
     }
 
+    public static Task<HttpResponseMessage> DeleteStoryAsync(
+        HttpClient client, string code, Guid storyId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.DeleteAsync($"/api/rooms/{code}/stories/{storyId}", cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> ListStoriesAsync(
+        HttpClient client, string code, string query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.GetAsync($"/api/rooms/{code}/stories{query}", cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> ClearVotesAsync(HttpClient client, string code, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsync($"/api/rooms/{code}/clear-votes", content: null, cancellationToken);
+    }
+
     public static Task<HttpResponseMessage> StartTimerAsync(
         HttpClient client, string code, object? body, CancellationToken cancellationToken)
     {

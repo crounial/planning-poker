@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { person, settle, snapshot, text, typeInto } from '../../testing/test-helpers';
+import { countsFor, person, settle, snapshot, text, typeInto } from '../../testing/test-helpers';
 import { RoomSnapshot, StoryInfo } from '../rooms/models';
 import { HUB_CONNECTION_FACTORY } from '../rooms/room-hub';
 import { RoomLive } from '../rooms/room-live';
@@ -23,6 +23,8 @@ describe('StoryList', () => {
     sortOrder: 2,
     currentRound: 1,
     finalEstimate: null,
+    voteCount: 0,
+    roundStartedAt: null,
   };
 
   const ada: RoomSnapshot = {
@@ -36,12 +38,16 @@ describe('StoryList', () => {
   };
 
   async function show(overrides: Partial<RoomSnapshot> = {}): Promise<void> {
+    const stories = overrides.stories ?? ada.stories;
+    const currentStoryId =
+      overrides.currentStoryId === undefined ? ada.currentStoryId : overrides.currentStoryId;
     const room: RoomSnapshot = {
       ...ada,
       ...overrides,
       room: { ...ada.room, ...overrides.room },
       you: overrides.you ?? ada.you,
-      stories: overrides.stories ?? ada.stories,
+      stories,
+      storyCounts: overrides.storyCounts ?? countsFor(stories, currentStoryId),
       participants: overrides.participants ?? ada.participants,
     };
     live.start('ABC234', room);
@@ -115,6 +121,37 @@ describe('StoryList', () => {
       b.textContent?.includes(label),
     )!;
 
+  const emptyCounts = { active: 0, completed: 0, all: 0 };
+
+  /** Answers the page request a Completed or All tab makes (the server holds the finished stories). */
+  function answerPage(
+    tab: 'completed' | 'all',
+    items: StoryInfo[],
+    options: { total?: number; offset?: number } = {},
+  ): void {
+    const offset = options.offset ?? 0;
+    const request = http.expectOne(
+      (r) =>
+        r.url === '/api/rooms/ABC234/stories' &&
+        r.params.get('tab') === tab &&
+        r.params.get('offset') === String(offset),
+    );
+    request.flush({
+      items,
+      total: options.total ?? items.length,
+      offset,
+      limit: Number(request.request.params.get('limit')),
+      counts: emptyCounts,
+    });
+  }
+
+  /** Answers any page requests with nothing (for tests that only switch tabs). */
+  function dropPages(): void {
+    for (const request of http.match((r) => r.url === '/api/rooms/ABC234/stories')) {
+      request.flush({ items: [], total: 0, offset: 0, limit: 50, counts: emptyCounts });
+    }
+  }
+
   it('shows tabs with counts and starts on Active', async () => {
     await show();
 
@@ -135,11 +172,12 @@ describe('StoryList', () => {
     expect(rowTitles()).toEqual(['Story 1', 'Login page']);
   });
 
-  it('filters by tab: Completed holds revealed and skipped stories that are not on the board', async () => {
+  it('filters by tab: Active comes with the room, Completed and All are loaded from the server', async () => {
     const done = { ...pending('s-3', 'Done', 3), status: 'Revealed' as const, finalEstimate: '8' };
     const skipped = { ...pending('s-4', 'Skipped one', 4), status: 'Skipped' as const };
     await show({
-      stories: [...ada.stories, login, done, skipped].filter((s, i, a) => a.indexOf(s) === i),
+      stories: ada.stories,
+      storyCounts: { active: 2, completed: 2, all: 4 },
     });
     expect(tabButton('Active').textContent).toContain('2');
     expect(tabButton('Completed').textContent).toContain('2');
@@ -147,11 +185,16 @@ describe('StoryList', () => {
 
     tabButton('Completed').click();
     await settle(fixture);
+    expect(rowTitles()).toEqual([]);
+    answerPage('completed', [done, skipped]);
+    await settle(fixture);
     expect(rowTitles()).toEqual(['Done', 'Skipped one']);
     expect(root.querySelector('.story-row')?.textContent).toContain('8');
     expect(root.querySelector('.story-row')?.hasAttribute('aria-current')).toBe(false);
 
     tabButton('All').click();
+    await settle(fixture);
+    answerPage('all', [...ada.stories, done, skipped]);
     await settle(fixture);
     expect(rowTitles()).toEqual(['Story 1', 'Login page', 'Done', 'Skipped one']);
     expect(root.querySelector('.story-row.is-current .story-title')?.textContent).toContain(
@@ -161,9 +204,17 @@ describe('StoryList', () => {
   });
 
   it('shows an empty message per tab', async () => {
-    await show({ stories: [{ ...ada.stories[0], status: 'Revealed' }], currentStoryId: null });
+    const finished = { ...ada.stories[0], status: 'Revealed' as const };
+    await show({
+      stories: [],
+      storyCounts: { active: 0, completed: 1, all: 1 },
+      currentStoryId: null,
+    });
     expect(text(fixture)).toContain('Nothing left to estimate.');
     tabButton('Completed').click();
+    await settle(fixture);
+    expect(text(fixture)).toContain('Loading stories');
+    answerPage('completed', [finished]);
     await settle(fixture);
     expect(rowTitles()).toEqual(['Story 1']);
   });
@@ -182,20 +233,25 @@ describe('StoryList', () => {
     };
     key('ArrowRight');
     await settle(fixture);
+    dropPages();
     expect(tabButton('Completed').getAttribute('aria-selected')).toBe('true');
     expect(tabButton('Completed').getAttribute('tabindex')).toBe('0');
     expect(tabButton('Active').getAttribute('tabindex')).toBe('-1');
     key('End');
     await settle(fixture);
+    dropPages();
     expect(tabButton('All').getAttribute('aria-selected')).toBe('true');
     key('ArrowRight');
     await settle(fixture);
+    dropPages();
     expect(tabButton('Active').getAttribute('aria-selected')).toBe('true');
     key('ArrowLeft');
     await settle(fixture);
+    dropPages();
     expect(tabButton('All').getAttribute('aria-selected')).toBe('true');
     key('Home');
     await settle(fixture);
+    dropPages();
     expect(tabButton('Active').getAttribute('aria-selected')).toBe('true');
   });
 
@@ -219,6 +275,7 @@ describe('StoryList', () => {
     expect(request.request.body).toEqual({ title: 'Export', description: 'CSV and JSON' });
     request.flush({
       stories: [...ada.stories, pending('s-3', 'Export', 3)],
+      storyCounts: { active: 2, completed: 0, all: 2 },
       currentStoryId: 's-1',
       result: null,
     });
@@ -279,6 +336,7 @@ describe('StoryList', () => {
     expect(request.request.body).toEqual({ title: 'Sign in page', description: null });
     request.flush({
       stories: [ada.stories[0], { ...login, title: 'Sign in page' }],
+      storyCounts: { active: 2, completed: 0, all: 2 },
       currentStoryId: 's-1',
       result: null,
     });
@@ -335,7 +393,8 @@ describe('StoryList', () => {
     const request = http.expectOne('/api/rooms/ABC234/stories/s-2/select');
     expect(request.request.method).toBe('POST');
     request.flush({
-      stories: [first, { ...login, status: 'Voting' }],
+      stories: [{ ...login, status: 'Voting' }],
+      storyCounts: { active: 1, completed: 1, all: 2 },
       currentStoryId: 's-2',
       result: null,
     });
@@ -344,7 +403,8 @@ describe('StoryList', () => {
 
     expect(live.snapshot()?.currentStoryId).toBe('s-2');
     expect(live.snapshot()?.result).toBeNull();
-    expect(live.snapshot()?.stories[0].finalEstimate).toBe('5');
+    expect(live.snapshot()?.storyCounts).toEqual({ active: 1, completed: 1, all: 2 });
+    expect(tabButton('Completed').textContent).toContain('1');
     // The finished story left Active, and the new current one has the accent.
     expect(rowTitles()).toEqual(['Login page']);
     expect(root.querySelector('.story-row.is-current')).not.toBeNull();
@@ -370,10 +430,8 @@ describe('StoryList', () => {
     skip?.click();
     await settle(fixture);
     http.expectOne('/api/rooms/ABC234/stories/s-1/skip').flush({
-      stories: [
-        { ...ada.stories[0], status: 'Skipped' },
-        { ...login, status: 'Voting' },
-      ],
+      stories: [{ ...login, status: 'Voting' }],
+      storyCounts: { active: 1, completed: 1, all: 2 },
       currentStoryId: 's-2',
       result: null,
     });
@@ -423,6 +481,7 @@ describe('StoryList', () => {
         { ...login, sortOrder: 1 },
         { ...ada.stories[0], sortOrder: 2 },
       ],
+      storyCounts: { active: 2, completed: 0, all: 2 },
       currentStoryId: 's-1',
       result: null,
     });
@@ -458,6 +517,7 @@ describe('StoryList', () => {
         { ...login, sortOrder: 1 },
         { ...ada.stories[0], sortOrder: 2 },
       ],
+      storyCounts: { active: 2, completed: 0, all: 2 },
       currentStoryId: 's-1',
       result: null,
     });
@@ -493,7 +553,12 @@ describe('StoryList', () => {
     const request = http.expectOne('/api/rooms/ABC234/stories/order');
     expect(request.request.body).toEqual({ storyIds: ['s-2', 's-3', 's-1'] });
     expect(rowTitles()).toEqual(['Login page', 'Export', 'Story 1']);
-    request.flush({ stories: ada.stories, currentStoryId: 's-1', result: null });
+    request.flush({
+      stories: ada.stories,
+      storyCounts: { active: 2, completed: 0, all: 2 },
+      currentStoryId: 's-1',
+      result: null,
+    });
   });
 
   it('works out a drop upwards, and ignores a drop where it started', async () => {
@@ -509,7 +574,12 @@ describe('StoryList', () => {
     await settle(fixture);
     const request = http.expectOne('/api/rooms/ABC234/stories/order');
     expect(request.request.body).toEqual({ storyIds: ['s-1', 's-3', 's-2'] });
-    request.flush({ stories: ada.stories, currentStoryId: 's-1', result: null });
+    request.flush({
+      stories: ada.stories,
+      storyCounts: { active: 2, completed: 0, all: 2 },
+      currentStoryId: 's-1',
+      result: null,
+    });
   });
 
   it('measures a drop from the row itself, not from the rendered window', async () => {
@@ -540,15 +610,277 @@ describe('StoryList', () => {
     expect(root.querySelector('.error[role="alert"]')).not.toBeNull();
   });
 
-  it('keeps hidden stories in place when moving inside a tab', async () => {
-    const done = { ...pending('s-0', 'Done', 0), status: 'Revealed' as const };
+  it('sends only the stories the tab shows when reordering, so the others stay where they are', async () => {
     const second = pending('s-3', 'Export', 3);
-    await show({ stories: [done, ada.stories[0], login, second] });
+    await show({ stories: [ada.stories[0], login, second] });
     button('Move down')?.click(); // Story 1 moves below Login page
     await settle(fixture);
 
     expect(http.expectOne('/api/rooms/ABC234/stories/order').request.body).toEqual({
-      storyIds: ['s-0', 's-2', 's-1', 's-3'],
+      storyIds: ['s-2', 's-1', 's-3'],
+    });
+  });
+
+  describe('deleting', () => {
+    const deletedChange = {
+      stories: [snapshot.stories[0]],
+      storyCounts: { active: 1, completed: 0, all: 1 },
+      currentStoryId: 's-1',
+      result: null,
+    };
+
+    it('asks first, then deletes a story nobody voted on and drops its row', async () => {
+      await show();
+      rowButton('Login page').click();
+      await settle(fixture);
+      expect(button('Delete')?.disabled).toBe(false);
+
+      button('Delete')?.click();
+      await settle(fixture);
+      expect(root.querySelector('.story-confirm')?.getAttribute('aria-label')).toBe(
+        'Delete Login page?',
+      );
+      expect(document.activeElement?.id).toBe('story-delete-confirm');
+      http.expectNone('/api/rooms/ABC234/stories/s-2');
+
+      button('Delete story')?.click();
+      await settle(fixture);
+      const request = http.expectOne('/api/rooms/ABC234/stories/s-2');
+      expect(request.request.method).toBe('DELETE');
+      request.flush(deletedChange);
+      refreshFromLive();
+      await settle(fixture);
+
+      expect(rowTitles()).toEqual(['Story 1']);
+      expect(root.querySelector('.story-confirm')).toBeNull();
+      expect(text(fixture)).toContain('Deleted Login page.');
+    });
+
+    it('lets you back out of the confirmation without sending anything', async () => {
+      await show();
+      rowButton('Login page').click();
+      await settle(fixture);
+      button('Delete')?.click();
+      await settle(fixture);
+
+      button('Cancel')?.click();
+      await settle(fixture);
+
+      expect(root.querySelector('.story-confirm')).toBeNull();
+      expect(button('Delete')).toBeDefined();
+      expect(rowTitles()).toEqual(['Story 1', 'Login page']);
+    });
+
+    it('cannot delete a story that has votes, and says to skip it instead', async () => {
+      await show({ stories: [ada.stories[0], { ...login, voteCount: 2 }] });
+      rowButton('Login page').click();
+      await settle(fixture);
+
+      expect(button('Delete')?.disabled).toBe(true);
+      expect(text(fixture)).toContain('has votes, so it can be skipped but not deleted');
+    });
+
+    it('cannot delete the story on the board once someone has voted on it', async () => {
+      await show({
+        participants: [
+          { ...person('p-1', 'Ada', true), role: 'Facilitator', hasVoted: true },
+          person('p-2', 'Grace', true),
+        ],
+      });
+
+      expect(button('Delete')?.disabled).toBe(true);
+    });
+
+    it('can delete the story on the board while nobody has voted', async () => {
+      await show();
+
+      expect(button('Delete')?.disabled).toBe(false);
+    });
+
+    it('shows the server refusal when a delete is turned down', async () => {
+      await show();
+      rowButton('Login page').click();
+      await settle(fixture);
+      button('Delete')?.click();
+      await settle(fixture);
+      button('Delete story')?.click();
+      await settle(fixture);
+
+      http
+        .expectOne('/api/rooms/ABC234/stories/s-2')
+        .flush(
+          { title: 'Story has votes', detail: 'Skip it instead.' },
+          { status: 409, statusText: 'Conflict' },
+        );
+      await settle(fixture);
+
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('Skip it instead.');
+      expect(rowTitles()).toEqual(['Story 1', 'Login page']);
+    });
+
+    it('offers no Delete to a voter', async () => {
+      await show({
+        you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
+      });
+      expect(button('Delete')).toBeUndefined();
+    });
+
+    it('disables Delete in a closed room', async () => {
+      await show({ room: { ...ada.room, status: 'Closed' } });
+
+      expect(button('Delete')?.disabled).toBe(true);
+    });
+  });
+
+  describe('paging Completed and All', () => {
+    const finished = (n: number): StoryInfo => ({
+      ...pending(`f-${n}`, `Done ${n}`, n + 10),
+      status: 'Skipped',
+    });
+    const range = (from: number, to: number): StoryInfo[] =>
+      Array.from({ length: to - from }, (_, i) => finished(from + i));
+
+    async function openCompleted(total = 120): Promise<void> {
+      await show({ storyCounts: { active: 2, completed: total, all: total + 2 } });
+      tabButton('Completed').click();
+      await settle(fixture);
+    }
+
+    it('loads the first page, shows how many are loaded, and appends the next on request', async () => {
+      await openCompleted();
+      const first = http.expectOne((r) => r.url === '/api/rooms/ABC234/stories');
+      expect(first.request.params.get('tab')).toBe('completed');
+      expect(first.request.params.get('offset')).toBe('0');
+      expect(first.request.params.get('limit')).toBe('50');
+      first.flush({
+        items: range(0, 50),
+        total: 120,
+        offset: 0,
+        limit: 50,
+        counts: emptyCounts,
+      });
+      await settle(fixture);
+
+      expect(text(fixture)).toContain('Showing 50 of 120.');
+      expect(root.querySelector('.story-row')?.getAttribute('aria-setsize')).toBe('50');
+      expect(tabButton('Completed').textContent).toContain('120');
+
+      button('Load more')?.click();
+      await settle(fixture);
+      answerPage('completed', range(50, 100), { total: 120, offset: 50 });
+      await settle(fixture);
+
+      expect(text(fixture)).toContain('Showing 100 of 120.');
+      expect(root.querySelector('.story-row')?.getAttribute('aria-setsize')).toBe('100');
+    });
+
+    it('stops offering more once everything is loaded', async () => {
+      await openCompleted(3);
+      answerPage('completed', range(0, 3));
+      await settle(fixture);
+
+      expect(text(fixture)).toContain('Showing 3 of 3.');
+      expect(button('Load more')).toBeUndefined();
+    });
+
+    it('loads the next page when the list scrolls near the end, and skips repeats', async () => {
+      await openCompleted();
+      answerPage('completed', range(0, 50), { total: 120 });
+      await settle(fixture);
+
+      const list = fixture.componentInstance as unknown as { scrolled(index: number): void };
+      list.scrolled(10);
+      await settle(fixture);
+      http.expectNone((r) => r.params.get('offset') === '50');
+
+      list.scrolled(40);
+      list.scrolled(41); // while one request is out, another is not sent
+      await settle(fixture);
+      // A story that slipped into the next page twice is listed once.
+      answerPage('completed', [finished(49), ...range(50, 60)], { total: 120, offset: 50 });
+      await settle(fixture);
+
+      expect(root.querySelector('.story-row')?.getAttribute('aria-setsize')).toBe('60');
+    });
+
+    it('reloads what was loaded when the story list changes', async () => {
+      await openCompleted();
+      answerPage('completed', range(0, 50), { total: 120 });
+      await settle(fixture);
+      button('Load more')?.click();
+      await settle(fixture);
+      answerPage('completed', range(50, 100), { total: 120, offset: 50 });
+      await settle(fixture);
+
+      live.applyStoriesChanged({
+        stories: ada.stories,
+        storyCounts: { active: 2, completed: 121, all: 123 },
+        currentStoryId: 's-1',
+        result: null,
+      });
+      refreshFromLive();
+      await settle(fixture);
+
+      // 100 are kept, fetched again in two pages.
+      answerPage('completed', range(0, 50), { total: 121 });
+      await settle(fixture);
+      answerPage('completed', range(50, 100), { total: 121, offset: 50 });
+      await settle(fixture);
+
+      expect(text(fixture)).toContain('Showing 100 of 121.');
+      expect(tabButton('Completed').textContent).toContain('121');
+    });
+
+    it('shows a page that failed to load, and can be tried again', async () => {
+      await openCompleted();
+      http
+        .expectOne((r) => r.url === '/api/rooms/ABC234/stories')
+        .flush({ title: 'Nope' }, { status: 500, statusText: 'Server Error' });
+      await settle(fixture);
+
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('Nope');
+    });
+
+    it('sends only the loaded stories when reordering, and keeps the dragged order until the reload', async () => {
+      await openCompleted(3);
+      answerPage('completed', range(0, 3));
+      await settle(fixture);
+      rowButton('Done 0').click();
+      await settle(fixture);
+
+      button('Move down')?.click();
+      await settle(fixture);
+      const request = http.expectOne('/api/rooms/ABC234/stories/order');
+      expect(request.request.body).toEqual({ storyIds: ['f-1', 'f-0', 'f-2'] });
+      expect(rowTitles()).toEqual(['Done 1', 'Done 0', 'Done 2']);
+
+      request.flush({
+        stories: ada.stories,
+        storyCounts: { active: 2, completed: 3, all: 5 },
+        currentStoryId: 's-1',
+        result: null,
+      });
+      refreshFromLive();
+      await settle(fixture);
+      // The dragged order stays on screen until the page has come back in its new order.
+      expect(rowTitles()).toEqual(['Done 1', 'Done 0', 'Done 2']);
+      answerPage('completed', [finished(1), finished(0), finished(2)]);
+      await settle(fixture);
+      expect(rowTitles()).toEqual(['Done 1', 'Done 0', 'Done 2']);
+    });
+
+    it('starts fresh when you change tabs', async () => {
+      await openCompleted(3);
+      answerPage('completed', range(0, 3));
+      await settle(fixture);
+
+      tabButton('All').click();
+      await settle(fixture);
+      expect(rowTitles()).toEqual([]);
+      answerPage('all', [...ada.stories, ...range(0, 3)]);
+      await settle(fixture);
+
+      expect(rowTitles()).toEqual(['Story 1', 'Login page', 'Done 0', 'Done 1', 'Done 2']);
     });
   });
 

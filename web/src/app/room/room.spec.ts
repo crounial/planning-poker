@@ -655,7 +655,11 @@ describe('RoomPage', () => {
     });
 
     it('shows nothing to vote on when the room has no current story', async () => {
-      await openVoting({ stories: [], currentStoryId: null });
+      await openVoting({
+        stories: [],
+        storyCounts: { active: 0, completed: 0, all: 0 },
+        currentStoryId: null,
+      });
 
       expect(root.querySelector('.deck')).toBeNull();
       expect(text(fixture)).toContain('No story is being estimated.');

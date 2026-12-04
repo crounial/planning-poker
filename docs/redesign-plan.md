@@ -62,7 +62,7 @@ Both themes must meet WCAG AA (text 4.5:1, borders and status dots 3:1) and the 
 
 ## Chunks
 
-Status: chunks 1 and 2 are done; 3 and 4 are next.
+Status: chunks 1, 2 and 3 are done; 4 is next.
 
 1. **Shell, cards, sidebar (no new API).** Two-column layout, playing-card grid, status banner and results,
    roster with status dots, Invite collapse, name + avatar in the header, compact theme control, Settings
@@ -73,4 +73,8 @@ Status: chunks 1 and 2 are done; 3 and 4 are next.
    keyboard, 30-row scroll, axe.
 3. **API extras.** Delete (no-vote stories only), Clear Votes, `RoundStartedAt` and per-voter latency, story
    counts and paging for Completed/All. Tests: xUnit for the rules and paging, Vitest client, Playwright.
+   Done: Active-only snapshot and `storiesChanged` plus `storyCounts`; `GET /stories` pages Completed and All;
+   reorder takes a subset; `DELETE /stories/{id}` for stories with no votes; `POST /clear-votes`; `RoundStartedAt`
+   (migration `AddStoryRoundStartedAt`) and `voteLatencySeconds`. Clear votes sits in the sidebar grid next to
+   Re-vote, which stays after the flip.
 4. **Polish.** Keyboard pass, empty and error states, README and screenshots, full suite.

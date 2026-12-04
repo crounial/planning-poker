@@ -14,9 +14,12 @@ public static class RoomPermissions
 
     public static bool CanRevote(ParticipantRole role) => role is ParticipantRole.Facilitator;
 
+    /// <summary>Only the facilitator wipes the cards of a round that is still hidden.</summary>
+    public static bool CanClearVotes(ParticipantRole role) => role is ParticipantRole.Facilitator;
+
     public static bool CanChangeDeck(ParticipantRole role) => role is ParticipantRole.Facilitator;
 
-    /// <summary>Only the facilitator adds, edits, reorders, skips, or selects stories.</summary>
+    /// <summary>Only the facilitator adds, edits, reorders, skips, selects, or deletes stories.</summary>
     public static bool CanManageStories(ParticipantRole role) => role is ParticipantRole.Facilitator;
 
     /// <summary>Only the facilitator starts, pauses, or resets the room countdown.</summary>

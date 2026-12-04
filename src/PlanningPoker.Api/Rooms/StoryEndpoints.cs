@@ -7,6 +7,9 @@ namespace PlanningPoker.Api.Rooms;
 
 internal static class StoryEndpoints
 {
+    private const int DefaultPageSize = 50;
+    private const int MaxPageSize = 100;
+
     public static IEndpointRouteBuilder MapStoryEndpoints(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -24,9 +27,26 @@ internal static class StoryEndpoints
             .WithSummary("Add a story to the backlog (facilitator only).")
             .WithDescription("The new story starts as pending and does not become current until it is selected.");
 
+        group.MapGet("/", ListStoriesAsync)
+            .WithName("ListStories")
+            .WithSummary("Page through the stories of one tab (any participant).")
+            .WithDescription(
+                "tab is active (still to do, plus the story on the board), completed (revealed or skipped), or all. "
+                + "offset starts at 0 and limit is 1 to 100 (default 50). Items are in display order.");
+
+        group.MapDelete("/{storyId:guid}", DeleteStoryAsync)
+            .WithName("DeleteStory")
+            .WithSummary("Delete a story that has no votes (facilitator only).")
+            .WithDescription(
+                "Refused once anyone has cast a card on the story in any round. "
+                + "Deleting the story on the board moves the board to the next pending one, if any.");
+
         group.MapPut("/order", ReorderStoriesAsync)
             .WithName("ReorderStories")
-            .WithSummary("Set the display order of every story (facilitator only).");
+            .WithSummary("Set the display order of some or all stories (facilitator only).")
+            .WithDescription(
+                "The listed stories take over the places those stories already hold, in the order given, so a tab that "
+                + "shows only some stories can reorder them and leave the rest where they are.");
 
         group.MapPatch("/{storyId:guid}", EditStoryAsync)
             .WithName("EditStory")
@@ -107,15 +127,71 @@ internal static class StoryEndpoints
             return problem!;
         }
 
-        var existing = (await rooms.BuildSnapshotAsync(room, participant, cancellationToken))
-            .Stories.Select(s => s.Id).ToList();
-        if (!RoomRequestValidation.TryValidate(request, existing, out var order, out var errors))
+        if (!RoomRequestValidation.TryValidate(request, out var order, out var errors))
         {
             return TypedResults.ValidationProblem(errors);
         }
 
         return await CompleteAsync(
             room, stories.ReorderAsync(room, participant, order!, cancellationToken), hub);
+    }
+
+    private static async Task<Results<Ok<StoryPage>, ValidationProblem, ProblemHttpResult>> ListStoriesAsync(
+        string code,
+        string? tab,
+        int? offset,
+        int? limit,
+        RoomService rooms,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var parsedTab = StoryTab.Active;
+        if (tab is not null
+            && (!Enum.TryParse(tab, ignoreCase: true, out parsedTab) || !Enum.IsDefined(parsedTab) || int.TryParse(tab, out _)))
+        {
+            errors[nameof(tab)] = ["tab must be active, completed, or all."];
+        }
+
+        if (offset is < 0)
+        {
+            errors[nameof(offset)] = ["offset must be 0 or more."];
+        }
+
+        if (limit is < 1 or > MaxPageSize)
+        {
+            errors[nameof(limit)] = [$"limit must be between 1 and {MaxPageSize}."];
+        }
+
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, _))
+        {
+            return problem!;
+        }
+
+        if (errors.Count > 0)
+        {
+            return TypedResults.ValidationProblem(errors);
+        }
+
+        return TypedResults.Ok(await rooms.GetStoryPageAsync(
+            room, parsedTab, offset ?? 0, limit ?? DefaultPageSize, cancellationToken));
+    }
+
+    private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> DeleteStoryAsync(
+        string code,
+        Guid storyId,
+        RoomService rooms,
+        StoryService stories,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        return await ExecuteAsync(
+            code, rooms, http,
+            (room, participant) => stories.DeleteAsync(room, participant, storyId, cancellationToken),
+            hub, cancellationToken);
     }
 
     private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> SelectStoryAsync(
@@ -185,7 +261,7 @@ internal static class StoryEndpoints
             case StoryCommandStatus.NotFacilitator:
                 return TypedResults.Problem(
                     title: "Only the facilitator can manage stories",
-                    detail: "Ask the facilitator to add, edit, skip, or select a story.",
+                    detail: "Ask the facilitator to add, edit, reorder, skip, select, or delete a story.",
                     statusCode: StatusCodes.Status403Forbidden);
             case StoryCommandStatus.RoomClosed:
                 return TypedResults.Problem(
@@ -207,10 +283,15 @@ internal static class StoryEndpoints
                     title: "Story already estimated",
                     detail: "A revealed story keeps its estimate. Select it to look at the result, or start a re-vote.",
                     statusCode: StatusCodes.Status409Conflict);
+            case StoryCommandStatus.HasVotes:
+                return TypedResults.Problem(
+                    title: "Story has votes",
+                    detail: "Only a story nobody has voted on can be deleted. Skip it to take it off the list.",
+                    statusCode: StatusCodes.Status409Conflict);
             case StoryCommandStatus.InvalidOrder:
                 return TypedResults.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    ["StoryIds"] = ["StoryIds must list every story in the room exactly once."],
+                    ["StoryIds"] = ["StoryIds must name stories in this room, each once."],
                 });
             default:
                 throw new InvalidOperationException($"Unhandled story-command status {outcome.Status}.");

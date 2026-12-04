@@ -41,6 +41,7 @@ export class RoomLive implements OnDestroy {
   private readonly state = signal<RoomSnapshot | null>(null);
   private readonly connectionStatus = signal<LiveStatus>('idle');
   private readonly note = signal('');
+  private readonly revision = signal(0);
 
   private connection: HubConnectionLike | null = null;
   private code: string | null = null;
@@ -50,6 +51,11 @@ export class RoomLive implements OnDestroy {
   readonly status = this.connectionStatus.asReadonly();
   /** A short sentence about the latest change ("Grace is online"), for a screen-reader live region. */
   readonly announcement = this.note.asReadonly();
+  /**
+   * Goes up each time a story-list change arrives, even one the Active list already shows. Finished stories are
+   * not in the snapshot, so a view that pages them reloads when this changes.
+   */
+  readonly storiesRevision = this.revision.asReadonly();
 
   /** Connects for `code`, seeded with `initial`. Does nothing if that room is already connected. */
   start(code: string, initial: RoomSnapshot): void {
@@ -79,10 +85,17 @@ export class RoomLive implements OnDestroy {
       return;
     }
     const me = snapshot.you.participantId;
+    const first = snapshot.participants.some((p) => p.id === me && !p.hasVoted);
     this.state.set({
       ...snapshot,
       you: { ...snapshot.you, vote: card },
       participants: snapshot.participants.map((p) => (p.id === me ? { ...p, hasVoted: true } : p)),
+      // A first card for the round is one more card on the story; changing it is not.
+      stories: first
+        ? snapshot.stories.map((s) =>
+            s.id === snapshot.currentStoryId ? { ...s, voteCount: s.voteCount + 1 } : s,
+          )
+        : snapshot.stories,
     });
   }
 
@@ -112,21 +125,42 @@ export class RoomLive implements OnDestroy {
   /** Starts a fresh round on the same story (from the hub, or from the re-vote call's own response). */
   applyRoundReset(reset: RoundReset): void {
     const snapshot = this.state();
+    // A clear keeps the round number, so the round's start time is what tells a new reset from one already applied.
     const already = snapshot?.stories.some(
-      (s) => s.id === reset.storyId && s.currentRound === reset.round && s.status === 'Voting',
+      (s) =>
+        s.id === reset.storyId &&
+        s.currentRound === reset.round &&
+        s.status === 'Voting' &&
+        ((reset.roundStartedAt ?? null) === null || s.roundStartedAt === reset.roundStartedAt),
     );
     if (snapshot === null || (snapshot.result === null && already)) {
       return;
     }
+    // Clearing in place removes this round's cards; a re-vote opens an empty round and keeps the old ones.
+    const cleared = snapshot.participants.filter((p) => p.hasVoted).length;
     this.state.set({
       ...snapshot,
       currentStoryId: reset.storyId,
       result: null,
       you: { ...snapshot.you, vote: null },
-      participants: snapshot.participants.map((p) => ({ ...p, hasVoted: false })),
+      participants: snapshot.participants.map((p) => ({
+        ...p,
+        hasVoted: false,
+        voteLatencySeconds: null,
+      })),
       stories: snapshot.stories.map((s) =>
         s.id === reset.storyId
-          ? { ...s, status: 'Voting', currentRound: reset.round, finalEstimate: null }
+          ? {
+              ...s,
+              status: 'Voting',
+              finalEstimate: null,
+              roundStartedAt: reset.roundStartedAt ?? null,
+              voteCount:
+                s.currentRound === reset.round && s.status === 'Voting'
+                  ? Math.max(0, s.voteCount - cleared)
+                  : s.voteCount,
+              currentRound: reset.round,
+            }
           : s,
       ),
       timer: idleTimer(snapshot.timer, snapshot.room.timerSecondsDefault),
@@ -137,7 +171,11 @@ export class RoomLive implements OnDestroy {
   /** Applies a backlog or current-story change from the hub or from a story-list call's own response. */
   applyStoriesChanged(change: StoriesChangedEvent): void {
     const snapshot = this.state();
-    if (snapshot === null || storiesUnchanged(snapshot, change)) {
+    if (snapshot === null) {
+      return;
+    }
+    this.revision.update((value) => value + 1);
+    if (storiesUnchanged(snapshot, change)) {
       return;
     }
 
@@ -158,13 +196,18 @@ export class RoomLive implements OnDestroy {
         }));
       } else {
         you = { ...you, vote: null };
-        participants = participants.map((person) => ({ ...person, hasVoted: false }));
+        participants = participants.map((person) => ({
+          ...person,
+          hasVoted: false,
+          voteLatencySeconds: null,
+        }));
       }
     }
 
     this.state.set({
       ...snapshot,
       stories: change.stories,
+      storyCounts: change.storyCounts,
       currentStoryId: change.currentStoryId,
       result: change.result,
       you,
@@ -369,12 +412,27 @@ export class RoomLive implements OnDestroy {
       return;
     }
     if (person.hasVoted) {
+      // Already counted (their own card is recorded on send); a changed card only moves their time.
+      const latency = event.voteLatencySeconds ?? null;
+      if (latency !== person.voteLatencySeconds) {
+        this.state.set({
+          ...snapshot,
+          participants: snapshot.participants.map((p) =>
+            p.id === event.participantId ? { ...p, voteLatencySeconds: latency } : p,
+          ),
+        });
+      }
       return;
     }
     this.state.set({
       ...snapshot,
       participants: snapshot.participants.map((p) =>
-        p.id === event.participantId ? { ...p, hasVoted: true } : p,
+        p.id === event.participantId
+          ? { ...p, hasVoted: true, voteLatencySeconds: event.voteLatencySeconds ?? null }
+          : p,
+      ),
+      stories: snapshot.stories.map((s) =>
+        s.id === event.storyId ? { ...s, voteCount: s.voteCount + 1 } : s,
       ),
     });
     this.note.set(`${person.displayName} voted`);
@@ -393,7 +451,10 @@ function storiesUnchanged(snapshot: RoomSnapshot, change: StoriesChangedEvent): 
   if (
     snapshot.currentStoryId !== change.currentStoryId ||
     resultKey(snapshot.result) !== resultKey(change.result) ||
-    snapshot.stories.length !== change.stories.length
+    snapshot.stories.length !== change.stories.length ||
+    snapshot.storyCounts.active !== change.storyCounts.active ||
+    snapshot.storyCounts.completed !== change.storyCounts.completed ||
+    snapshot.storyCounts.all !== change.storyCounts.all
   ) {
     return false;
   }
@@ -407,7 +468,9 @@ function storiesUnchanged(snapshot: RoomSnapshot, change: StoriesChangedEvent): 
       story.status === next.status &&
       story.sortOrder === next.sortOrder &&
       story.currentRound === next.currentRound &&
-      story.finalEstimate === next.finalEstimate
+      story.finalEstimate === next.finalEstimate &&
+      story.voteCount === next.voteCount &&
+      story.roundStartedAt === next.roundStartedAt
     );
   });
 }

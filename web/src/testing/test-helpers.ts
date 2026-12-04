@@ -1,5 +1,11 @@
 import { ComponentFixture } from '@angular/core/testing';
-import { ParticipantInfo, ParticipantSession, RoomSnapshot } from '../app/rooms/models';
+import {
+  ParticipantInfo,
+  ParticipantSession,
+  RoomSnapshot,
+  StoryCounts,
+  StoryInfo,
+} from '../app/rooms/models';
 import { HubConnectionFactory, HubConnectionLike } from '../app/rooms/room-hub';
 
 /** Types into a text/password input the way a user would, so Angular forms see it. */
@@ -71,6 +77,7 @@ export const snapshot: RoomSnapshot = {
       isConnected: false,
       joinedAt: '2026-12-04T03:00:00+00:00',
       hasVoted: false,
+      voteLatencySeconds: null,
     },
     {
       id: 'p-2',
@@ -79,6 +86,7 @@ export const snapshot: RoomSnapshot = {
       isConnected: false,
       joinedAt: '2026-12-04T03:01:00+00:00',
       hasVoted: false,
+      voteLatencySeconds: null,
     },
   ],
   stories: [
@@ -90,8 +98,11 @@ export const snapshot: RoomSnapshot = {
       sortOrder: 1,
       currentRound: 1,
       finalEstimate: null,
+      voteCount: 0,
+      roundStartedAt: null,
     },
   ],
+  storyCounts: { active: 1, completed: 0, all: 1 },
   currentStoryId: 's-1',
   result: null,
   timer: {
@@ -206,5 +217,25 @@ export function person(
   isConnected: boolean,
   joinedAt = '2026-12-04T03:00:00+00:00',
 ): ParticipantInfo {
-  return { id, displayName, role: 'Voter', isConnected, joinedAt, hasVoted: false };
+  return {
+    id,
+    displayName,
+    role: 'Voter',
+    isConnected,
+    joinedAt,
+    hasVoted: false,
+    voteLatencySeconds: null,
+  };
+}
+
+/** Tab counts for a list of stories the way the server works them out (for building snapshots in tests). */
+export function countsFor(
+  stories: readonly StoryInfo[],
+  currentStoryId: string | null,
+): StoryCounts {
+  const active = stories.filter(
+    (story) =>
+      story.id === currentStoryId || story.status === 'Pending' || story.status === 'Voting',
+  ).length;
+  return { active, completed: stories.length - active, all: stories.length };
 }

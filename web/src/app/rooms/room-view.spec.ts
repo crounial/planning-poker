@@ -6,6 +6,7 @@ import {
   currentResult,
   currentStory,
   formatClock,
+  formatLatency,
   initialOf,
   votersOf,
 } from './room-view';
@@ -63,6 +64,15 @@ describe('room view helpers', () => {
     }
     const used = new Set(['Ada', 'Grace', 'Linus', 'Margaret', 'Blake', 'Dana'].map(avatarTone));
     expect(used.size).toBeGreaterThan(2);
+  });
+
+  it('formats how long a card took', () => {
+    expect(formatLatency(0)).toBe('0s');
+    expect(formatLatency(12)).toBe('12s');
+    expect(formatLatency(59.9)).toBe('59s');
+    expect(formatLatency(60)).toBe('1m 00s');
+    expect(formatLatency(125)).toBe('2m 05s');
+    expect(formatLatency(-3)).toBe('0s');
   });
 
   it('formats seconds as hh:mm:ss', () => {

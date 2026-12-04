@@ -225,6 +225,107 @@ describe('RoomLive', () => {
       expect(live.announcement()).toBe('Grace voted');
     });
 
+    it('shows how long each card took, and moves it when the card is changed', () => {
+      live.start('ABC234', voting);
+
+      hubs.last().emit('voteCast', {
+        participantId: 'p-2',
+        storyId: 's-1',
+        round: 1,
+        voteLatencySeconds: 7,
+      });
+      expect(live.snapshot()?.participants[1].voteLatencySeconds).toBe(7);
+
+      hubs.last().emit('voteCast', {
+        participantId: 'p-2',
+        storyId: 's-1',
+        round: 1,
+        voteLatencySeconds: 19,
+      });
+      expect(live.snapshot()?.participants[1].voteLatencySeconds).toBe(19);
+      expect(live.snapshot()?.participants[0].voteLatencySeconds).toBeNull();
+    });
+
+    it('counts a first card on the story once, however often it changes', () => {
+      live.start('ABC234', voting);
+      const votes = (): number => live.snapshot()?.stories[0].voteCount ?? -1;
+
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
+      expect(votes()).toBe(1);
+
+      live.recordMyVote('8');
+      live.recordMyVote('5');
+      expect(votes()).toBe(2);
+
+      // Your own card arrives back from the hub: already counted, but it carries your time.
+      hubs.last().emit('voteCast', {
+        participantId: 'p-1',
+        storyId: 's-1',
+        round: 1,
+        voteLatencySeconds: 4,
+      });
+      expect(votes()).toBe(2);
+      expect(live.snapshot()?.participants[0].voteLatencySeconds).toBe(4);
+    });
+
+    it('wipes the cards in place when Clear votes arrives for the same round, once', () => {
+      const startedAt = '2026-12-04T03:00:00+00:00';
+      const clearedAt = '2026-12-04T03:02:00+00:00';
+      live.start('ABC234', {
+        ...voting,
+        you: { ...voting.you, vote: '5' },
+        participants: voting.participants.map((p) => ({
+          ...p,
+          hasVoted: true,
+          voteLatencySeconds: 6,
+        })),
+        stories: voting.stories.map((s) => ({ ...s, voteCount: 2, roundStartedAt: startedAt })),
+      });
+
+      hubs.last().emit('roundReset', { storyId: 's-1', round: 1, roundStartedAt: clearedAt });
+      const first = live.snapshot();
+      live.applyRoundReset({ storyId: 's-1', round: 1, roundStartedAt: clearedAt });
+
+      expect(first?.you.vote).toBeNull();
+      expect(first?.participants.every((p) => !p.hasVoted && p.voteLatencySeconds === null)).toBe(
+        true,
+      );
+      expect(first?.stories[0]).toMatchObject({
+        status: 'Voting',
+        currentRound: 1,
+        voteCount: 0,
+        roundStartedAt: clearedAt,
+      });
+      expect(live.snapshot()).toBe(first);
+
+      // A second clear in the same round is a different reset, because its clock restarted.
+      live.applyRoundReset({
+        storyId: 's-1',
+        round: 1,
+        roundStartedAt: '2026-12-04T03:03:00+00:00',
+      });
+      expect(live.snapshot()).not.toBe(first);
+      expect(live.snapshot()?.stories[0].roundStartedAt).toBe('2026-12-04T03:03:00+00:00');
+    });
+
+    it('keeps the old cards in the count when a re-vote opens a new round', () => {
+      live.start('ABC234', {
+        ...voting,
+        participants: voting.participants.map((p) => ({ ...p, hasVoted: true })),
+        stories: voting.stories.map((s) => ({ ...s, voteCount: 2 })),
+        result,
+      });
+
+      live.applyRoundReset({
+        storyId: 's-1',
+        round: 2,
+        roundStartedAt: '2026-12-04T03:05:00+00:00',
+      });
+
+      expect(live.snapshot()?.stories[0]).toMatchObject({ currentRound: 2, voteCount: 2 });
+    });
+
     it('ignores a vote for another story, for an unknown person, or after the reveal', () => {
       live.start('ABC234', voting);
 
@@ -264,9 +365,9 @@ describe('RoomLive', () => {
     it('clears votes and the result when a new round starts, and applies it only once', () => {
       live.start('ABC234', { ...voting, result, you: { ...voting.you, vote: 'M' } });
 
-      hubs.last().emit('roundReset', { storyId: 's-1', round: 2 });
+      hubs.last().emit('roundReset', { storyId: 's-1', round: 2, roundStartedAt: null });
       const first = live.snapshot();
-      live.applyRoundReset({ storyId: 's-1', round: 2 });
+      live.applyRoundReset({ storyId: 's-1', round: 2, roundStartedAt: null });
 
       expect(first?.result).toBeNull();
       expect(first?.you.vote).toBeNull();
@@ -301,8 +402,11 @@ describe('RoomLive', () => {
             sortOrder: 2,
             currentRound: 1,
             finalEstimate: null,
+            voteCount: 0,
+            roundStartedAt: null,
           },
         ],
+        storyCounts: { active: 1, completed: 1, all: 2 },
         currentStoryId: 's-2',
         result: null,
       };
@@ -318,6 +422,27 @@ describe('RoomLive', () => {
       expect(first?.stories.map((story) => story.title)).toEqual(['Story 1', 'Login page']);
       expect(live.snapshot()).toBe(first);
       expect(live.announcement()).toBe('The story list was updated');
+    });
+
+    it('takes the tab counts from the server and bumps the revision on every story change', () => {
+      live.start('ABC234', voting);
+      const before = live.storiesRevision();
+      const change = {
+        stories: voting.stories,
+        storyCounts: { active: 1, completed: 4, all: 5 },
+        currentStoryId: 's-1',
+        result: null,
+      };
+
+      hubs.last().emit('storiesChanged', change);
+      expect(live.snapshot()?.storyCounts).toEqual({ active: 1, completed: 4, all: 5 });
+      expect(live.storiesRevision()).toBe(before + 1);
+
+      // The same list again changes nothing on screen, but a paged tab still hears about it.
+      const settled = live.snapshot();
+      live.applyStoriesChanged(change);
+      expect(live.snapshot()).toBe(settled);
+      expect(live.storiesRevision()).toBe(before + 2);
     });
 
     it('replaces the countdown when the timer changes, and announces expiry', () => {

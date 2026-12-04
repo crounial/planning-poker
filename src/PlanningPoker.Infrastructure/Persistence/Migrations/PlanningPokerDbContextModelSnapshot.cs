@@ -191,6 +191,9 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RoomId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("RoundStartedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("int");
 

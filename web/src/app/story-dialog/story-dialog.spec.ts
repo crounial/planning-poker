@@ -12,6 +12,8 @@ const existing: StoryInfo = {
   sortOrder: 1,
   currentRound: 1,
   finalEstimate: null,
+  voteCount: 0,
+  roundStartedAt: null,
 };
 
 @Component({

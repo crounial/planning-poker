@@ -217,8 +217,84 @@ describe('RoomControls', () => {
       expect(button('Flip cards')).toBeUndefined();
       expect(button('Skip story')?.disabled).toBe(true);
       button('Re-vote')?.click();
-      http.expectOne('/api/rooms/ABC234/revote').flush({ storyId: 's-1', round: 2 });
+      http
+        .expectOne('/api/rooms/ABC234/revote')
+        .flush({ storyId: 's-1', round: 2, roundStartedAt: '2026-12-04T03:05:00+00:00' });
       await settle(fixture);
+    });
+
+    it('puts Clear votes in the button grid, in the mockup order', async () => {
+      await show(facilitator);
+
+      const labels = [...root.querySelectorAll('.action-grid button')].map((b) =>
+        b.textContent?.trim(),
+      );
+      expect(labels).toEqual(['Reset timer', 'Flip cards', 'Clear votes', 'Skip story']);
+    });
+
+    it('disables Clear votes until someone has voted', async () => {
+      await show(facilitator);
+
+      expect(button('Clear votes')?.disabled).toBe(true);
+    });
+
+    it('clears the hidden cards, keeps the round, and lets everyone vote again', async () => {
+      await show({
+        ...facilitator,
+        participants: [
+          { ...person('p-1', 'Ada', true), hasVoted: true, voteLatencySeconds: 5 },
+          { ...person('p-2', 'Grace', true), hasVoted: true, voteLatencySeconds: 8 },
+        ],
+      });
+
+      expect(button('Clear votes')?.disabled).toBe(false);
+      button('Clear votes')?.click();
+      const request = http.expectOne('/api/rooms/ABC234/clear-votes');
+      expect(request.request.method).toBe('POST');
+      request.flush({ storyId: 's-1', round: 1, roundStartedAt: '2026-12-04T03:05:00+00:00' });
+      await settle(fixture);
+
+      const live = TestBed.inject(RoomLive).snapshot();
+      expect(live?.participants.every((p) => !p.hasVoted)).toBe(true);
+      expect(live?.stories[0]).toMatchObject({
+        currentRound: 1,
+        roundStartedAt: '2026-12-04T03:05:00+00:00',
+      });
+    });
+
+    it('keeps Re-vote after the flip, with Clear votes switched off', async () => {
+      await show({ ...facilitator, result: near });
+
+      expect(button('Re-vote')?.disabled).toBe(false);
+      expect(button('Clear votes')?.disabled).toBe(true);
+    });
+
+    it('gives a voter no Clear votes', async () => {
+      await show({
+        participants: [{ ...person('p-2', 'Grace', true), hasVoted: true }],
+      });
+
+      expect(button('Clear votes')).toBeUndefined();
+    });
+
+    it('explains why Clear votes was refused', async () => {
+      await show({
+        ...facilitator,
+        participants: [{ ...person('p-1', 'Ada', true), hasVoted: true }],
+      });
+
+      button('Clear votes')?.click();
+      http
+        .expectOne('/api/rooms/ABC234/clear-votes')
+        .flush(
+          { title: 'The cards are already showing', detail: 'Start a re-vote instead.' },
+          { status: 409, statusText: 'Conflict' },
+        );
+      await settle(fixture);
+
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain(
+        'Start a re-vote instead.',
+      );
     });
 
     it('skips the current story', async () => {
@@ -227,7 +303,12 @@ describe('RoomControls', () => {
       button('Skip story')?.click();
       const request = http.expectOne('/api/rooms/ABC234/stories/s-1/skip');
       expect(request.request.method).toBe('POST');
-      request.flush({ stories: [], currentStoryId: null, result: null });
+      request.flush({
+        stories: [],
+        storyCounts: { active: 0, completed: 1, all: 1 },
+        currentStoryId: null,
+        result: null,
+      });
       await settle(fixture);
     });
 

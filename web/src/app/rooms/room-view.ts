@@ -41,6 +41,14 @@ export function avatarTone(name: string): number {
   return hash % AVATAR_TONES;
 }
 
+/** How long a card took, for a player row: "12s", or "1m 05s" from a minute up. */
+export function formatLatency(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  return safe < 60
+    ? `${safe}s`
+    : `${Math.floor(safe / 60)}m ${(safe % 60).toString().padStart(2, '0')}s`;
+}
+
 /** m:ss as hh:mm:ss, for example 16 seconds is 00:00:16. */
 export function formatClock(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));

@@ -84,7 +84,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
         foreach (var participant in json.RootElement.GetProperty("participants").EnumerateArray())
         {
             Assert.Equal(
-                ["displayName", "hasVoted", "id", "isConnected", "joinedAt", "role"],
+                ["displayName", "hasVoted", "id", "isConnected", "joinedAt", "role", "voteLatencySeconds"],
                 participant.EnumerateObject().Select(o => o.Name).Order(StringComparer.Ordinal));
         }
 

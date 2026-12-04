@@ -36,7 +36,9 @@
   <div id="story-panel" role="tabpanel" [attr.aria-labelledby]="'story-tab-' + tab()">
     @if (shown().length === 0) {
       <p class="hint story-empty">
-        @if (snap.stories.length === 0) {
+        @if (loadingPage()) {
+          Loading stories…
+        } @else if (counts().all === 0) {
           No stories yet.
         } @else if (tab() === 'active') {
           Nothing left to estimate.
@@ -58,6 +60,7 @@
         cdkDropListLockAxis="y"
         [cdkDropListDisabled]="!canReorder()"
         (cdkDropListDropped)="dropped($event)"
+        (scrolledIndexChange)="scrolled($event)"
       >
         <div
           *cdkVirtualFor="let story of shown(); let index = index; trackBy: trackId"
@@ -104,6 +107,28 @@
           }
         </div>
       </cdk-virtual-scroll-viewport>
+    }
+    @if (tab() !== 'active' && shown().length > 0) {
+      <p class="hint story-page-note">
+        Showing {{ pageItems().length }} of {{ pageTotal() }}.
+        @if (hasMore()) {
+          <button
+            type="button"
+            class="secondary story-more"
+            [disabled]="loadingPage()"
+            (click)="loadMore()"
+          >
+            Load more
+          </button>
+        }
+      </p>
+    }
+    @if (pageProblem().length > 0) {
+      <div class="error" role="alert">
+        @for (message of pageProblem(); track message) {
+          <p>{{ message }}</p>
+        }
+      </div>
     }
   </div>
 
@@ -174,7 +199,37 @@
           Skip
         </button>
       }
+      @if (confirmingDelete() === picked.id) {
+        <span class="story-confirm" role="group" [attr.aria-label]="'Delete ' + picked.title + '?'">
+          <span class="story-confirm-text">Delete this story?</span>
+          <button
+            type="button"
+            id="story-delete-confirm"
+            class="danger"
+            (click)="delete(picked)"
+            [disabled]="!canDelete(picked)"
+          >
+            Delete story
+          </button>
+          <button type="button" class="secondary" (click)="cancelDelete(picked)">Cancel</button>
+        </span>
+      } @else {
+        <button
+          type="button"
+          class="secondary"
+          [id]="'story-delete-' + picked.id"
+          (click)="askDelete(picked)"
+          [disabled]="!canDelete(picked)"
+        >
+          Delete
+        </button>
+      }
     </div>
+    @if (picked.voteCount > 0) {
+      <p class="hint story-delete-note">
+        {{ picked.title }} has votes, so it can be skipped but not deleted.
+      </p>
+    }
   }
 
   <p class="visually-hidden" role="status">{{ announcement() }}</p>

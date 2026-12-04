@@ -11,30 +11,37 @@ import {
   afterNextRender,
   afterRenderEffect,
   computed,
+  effect,
   inject,
   input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { Observable } from 'rxjs';
+import { Observable, firstValueFrom } from 'rxjs';
 import { ApiError } from '../rooms/api-error';
 import { RoomSnapshot, StoriesChangedEvent, StoryDraftRequest, StoryInfo } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
-import { STORY_TABS, StoryTab, moveWithin, storiesIn, tabCounts } from '../rooms/story-order';
+import { STORY_TABS, StoryTab, moveIds } from '../rooms/story-order';
 import { StoryDialog } from '../story-dialog/story-dialog';
 
 /** Every row has this height, which is what lets the list scroll virtually. Keep it in step with the CSS. */
 export const STORY_ROW_HEIGHT = 56;
 /** The list grows with its rows up to this many, then scrolls. */
 const MAX_VISIBLE_ROWS = 7;
+/** Completed and All load this many stories at a time. */
+export const STORY_PAGE_SIZE = 50;
+/** Load the next page when the last rendered row is this close to the end of what is loaded. */
+const LOAD_AHEAD_ROWS = 5;
 
 /**
  * The room's backlog. Everyone sees titles, status, and estimates, filtered by the Active, Completed, and All
- * tabs. Only the facilitator can add, edit, reorder (by dragging, or with the Move buttons or the arrow keys on
- * a row's handle), skip, or select the story the board is on. The list scrolls virtually, so a long backlog
- * only renders the rows in view.
+ * tabs. Active comes with the room; Completed and All load a page at a time from the server (and the next page
+ * as you scroll), with the tab counts coming from the server. Only the facilitator can add, edit, reorder (by
+ * dragging, or with the Move buttons or the arrow keys on a row's handle), skip, delete (a story with no votes),
+ * or select the story the board is on. The list scrolls virtually, so a long backlog only renders the rows in view.
  */
 @Component({
   selector: 'app-story-list',
@@ -66,10 +73,20 @@ export class StoryList {
   protected readonly dialogOpen = signal(false);
   protected readonly editing = signal<StoryInfo | null>(null);
   protected readonly busy = signal(false);
+  /** The story waiting for "Delete" to be confirmed, or null. */
+  protected readonly confirmingDelete = signal<string | null>(null);
+  /** Completed and All: the stories loaded so far, and how many the tab holds in all. */
+  protected readonly pageItems = signal<StoryInfo[]>([]);
+  protected readonly pageTotal = signal(0);
+  protected readonly loadingPage = signal(false);
+  protected readonly pageProblem = signal<string[]>([]);
   protected readonly problem = signal<string[]>([]);
   protected readonly announcement = signal('');
   /** The order just dragged, shown until the server's answer arrives so the row does not jump back. */
   private readonly pendingOrder = signal<string[] | null>(null);
+  /** Which tab `pageItems` belongs to, and which load is the latest (an older answer is dropped). */
+  private pagedTab: StoryTab | null = null;
+  private pageToken = 0;
 
   protected readonly facilitator = computed(() => this.snapshot().you.role === 'Facilitator');
   protected readonly closed = computed(() => this.snapshot().room.status === 'Closed');
@@ -90,8 +107,12 @@ export class StoryList {
     return null;
   });
 
-  private readonly ordered = computed<StoryInfo[]>(() => {
-    const stories = this.snapshot().stories;
+  /** What the tab lists before any drag in progress: the room's active stories, or the pages loaded so far. */
+  private readonly source = computed<StoryInfo[]>(() =>
+    this.tab() === 'active' ? this.snapshot().stories : this.pageItems(),
+  );
+  protected readonly shown = computed<StoryInfo[]>(() => {
+    const stories = this.source();
     const pending = this.pendingOrder();
     if (pending === null) {
       return stories;
@@ -100,11 +121,12 @@ export class StoryList {
     const sorted = pending.map((id) => byId.get(id)).filter((s): s is StoryInfo => s !== undefined);
     return sorted.length === stories.length ? sorted : stories;
   });
-  protected readonly counts = computed(() =>
-    tabCounts(this.ordered(), this.snapshot().currentStoryId),
-  );
-  protected readonly shown = computed(() =>
-    storiesIn(this.ordered(), this.tab(), this.snapshot().currentStoryId),
+  protected readonly counts = computed(() => {
+    const { active, completed, all } = this.snapshot().storyCounts;
+    return { active, completed, all };
+  });
+  protected readonly hasMore = computed(
+    () => this.tab() !== 'active' && this.pageItems().length < this.pageTotal(),
   );
   protected readonly viewportHeight = computed(
     // Plus the two border pixels.
@@ -133,11 +155,31 @@ export class StoryList {
       this.viewportHeight();
       this.viewport()?.checkViewportSize();
     });
+
+    // Completed and All come from the server. Load them when the tab opens and again whenever the story list
+    // changes (the snapshot carries only the Active stories), keeping at least as many as were already loaded.
+    effect(() => {
+      const tab = this.tab();
+      this.live.storiesRevision();
+      const { storyCounts, currentStoryId } = this.snapshot();
+      void storyCounts;
+      void currentStoryId;
+      untracked(() => {
+        void this.refreshPages(tab);
+      });
+    });
   }
 
   protected readonly trackId = (_: number, story: StoryInfo): string => story.id;
 
   protected setTab(tab: StoryTab, focus = false): void {
+    if (tab !== this.tab()) {
+      this.confirmingDelete.set(null);
+      this.pendingOrder.set(null);
+      this.pageItems.set([]);
+      this.pageTotal.set(0);
+      this.pageProblem.set([]);
+    }
     this.tab.set(tab);
     if (focus) {
       queueMicrotask(() => document.getElementById(`story-tab-${tab}`)?.focus());
@@ -170,6 +212,39 @@ export class StoryList {
 
   protected pick(story: StoryInfo): void {
     this.selectedId.set(story.id);
+    this.confirmingDelete.set(null);
+  }
+
+  /** A story can be deleted while nobody has voted on it. The server makes the final call. */
+  protected canDelete(story: StoryInfo): boolean {
+    const snapshot = this.snapshot();
+    const onBoardMidVote = story.id === snapshot.currentStoryId && this.midVote();
+    return story.voteCount === 0 && !onBoardMidVote && !this.busy() && !this.closed();
+  }
+
+  protected askDelete(story: StoryInfo): void {
+    if (this.canDelete(story)) {
+      this.confirmingDelete.set(story.id);
+      afterNextRender(() => document.getElementById('story-delete-confirm')?.focus(), {
+        injector: this.injector,
+      });
+    }
+  }
+
+  protected cancelDelete(story: StoryInfo): void {
+    this.confirmingDelete.set(null);
+    afterNextRender(() => document.getElementById(`story-delete-${story.id}`)?.focus(), {
+      injector: this.injector,
+    });
+  }
+
+  protected delete(story: StoryInfo): void {
+    if (!this.canDelete(story)) {
+      return;
+    }
+    this.confirmingDelete.set(null);
+    this.announcement.set(`Deleted ${story.title}.`);
+    void this.send(this.api.deleteStory(this.snapshot().room.code, story.id));
   }
 
   protected openNew(): void {
@@ -248,8 +323,7 @@ export class StoryList {
       return;
     }
     const visible = this.shown();
-    const order = moveWithin(
-      this.ordered().map((story) => story.id),
+    const order = moveIds(
       visible.map((story) => story.id),
       from,
       to,
@@ -261,7 +335,94 @@ export class StoryList {
     this.pendingOrder.set(order);
     this.announcement.set(`Moved ${moved.title} to position ${to + 1} of ${visible.length}.`);
     this.reveal(to);
-    await this.send(this.api.reorderStories(this.snapshot().room.code, { storyIds: order }));
+    // On Active the answer updates the snapshot at once. Completed and All show their loaded page, so the dragged
+    // order stays until that page has been reloaded.
+    await this.send(
+      this.api.reorderStories(this.snapshot().room.code, { storyIds: order }),
+      this.tab() === 'active',
+    );
+  }
+
+  /** Reloads the current page tab, keeping as many stories as were loaded (at least one page). */
+  private async refreshPages(tab: StoryTab): Promise<void> {
+    const token = ++this.pageToken;
+    if (tab === 'active') {
+      this.loadingPage.set(false);
+      this.pageProblem.set([]);
+      return;
+    }
+    const keep = this.pagedTab === tab ? this.pageItems().length : 0;
+    const want = Math.max(keep, STORY_PAGE_SIZE);
+    const code = this.snapshot().room.code;
+    this.loadingPage.set(true);
+    const items: StoryInfo[] = [];
+    let total = 0;
+    try {
+      while (items.length < want) {
+        const limit = Math.min(STORY_PAGE_SIZE, want - items.length);
+        const page = await firstValueFrom(this.api.getStories(code, tab, items.length, limit));
+        if (token !== this.pageToken) {
+          return;
+        }
+        total = page.total;
+        items.push(...page.items);
+        if (page.items.length < limit || items.length >= total) {
+          break;
+        }
+      }
+      this.pagedTab = tab;
+      this.pageItems.set(items);
+      this.pageTotal.set(total);
+      this.pageProblem.set([]);
+      this.pendingOrder.set(null);
+    } catch (error: unknown) {
+      if (token === this.pageToken) {
+        this.pendingOrder.set(null);
+        this.pageProblem.set(error instanceof ApiError ? error.lines : ['Something went wrong.']);
+      }
+    } finally {
+      if (token === this.pageToken) {
+        this.loadingPage.set(false);
+      }
+    }
+  }
+
+  /** Appends the next page of the open tab. */
+  protected async loadMore(): Promise<void> {
+    const tab = this.tab();
+    if (tab === 'active' || this.loadingPage() || !this.hasMore()) {
+      return;
+    }
+    const token = this.pageToken;
+    const loaded = this.pageItems();
+    this.loadingPage.set(true);
+    try {
+      const page = await firstValueFrom(
+        this.api.getStories(this.snapshot().room.code, tab, loaded.length, STORY_PAGE_SIZE),
+      );
+      if (token !== this.pageToken) {
+        return;
+      }
+      const have = new Set(this.pageItems().map((story) => story.id));
+      this.pageItems.set([...this.pageItems(), ...page.items.filter((s) => !have.has(s.id))]);
+      this.pageTotal.set(page.total);
+      this.pageProblem.set([]);
+    } catch (error: unknown) {
+      if (token === this.pageToken) {
+        this.pageProblem.set(error instanceof ApiError ? error.lines : ['Something went wrong.']);
+      }
+    } finally {
+      if (token === this.pageToken) {
+        this.loadingPage.set(false);
+      }
+    }
+  }
+
+  /** The list scrolled: when the last rows are in view, fetch more. */
+  protected scrolled(firstRenderedIndex: number): void {
+    if (firstRenderedIndex + MAX_VISIBLE_ROWS + LOAD_AHEAD_ROWS >= this.pageItems().length) {
+      void this.loadMore();
+    }
   }
 
   /** Scrolls just far enough to bring a row into view. */
@@ -280,7 +441,7 @@ export class StoryList {
     }
   }
 
-  private send(request: Observable<StoriesChangedEvent>): Promise<boolean> {
+  private send(request: Observable<StoriesChangedEvent>, clearOrder = true): Promise<boolean> {
     if (this.busy() || this.closed()) {
       return Promise.resolve(false);
     }
@@ -290,7 +451,9 @@ export class StoryList {
       request.subscribe({
         next: (change) => {
           this.live.applyStoriesChanged(change);
-          this.pendingOrder.set(null);
+          if (clearOrder) {
+            this.pendingOrder.set(null);
+          }
           this.busy.set(false);
           resolve(true);
         },

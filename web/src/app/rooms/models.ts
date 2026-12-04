@@ -61,6 +61,8 @@ export interface ParticipantInfo {
   joinedAt: string;
   /** Whether they have a card in for the current round (never which card). */
   hasVoted: boolean;
+  /** Whole seconds from the round opening to their current card; null when unknown or not voted. */
+  voteLatencySeconds: number | null;
 }
 
 export interface StoryInfo {
@@ -71,6 +73,26 @@ export interface StoryInfo {
   sortOrder: number;
   currentRound: number;
   finalEstimate: string | null;
+  /** Cards cast on this story in every round. A story with none can be deleted. */
+  voteCount: number;
+  /** When the current round opened, for a story being voted on; otherwise null. */
+  roundStartedAt: string | null;
+}
+
+/** How many stories each tab of the stories panel holds. */
+export interface StoryCounts {
+  active: number;
+  completed: number;
+  all: number;
+}
+
+/** One page of a tab's stories from `GET /api/rooms/{code}/stories`. */
+export interface StoryPage {
+  items: StoryInfo[];
+  total: number;
+  offset: number;
+  limit: number;
+  counts: StoryCounts;
 }
 
 export interface StoryDraftRequest {
@@ -86,7 +108,9 @@ export interface RoomSnapshot {
   room: RoomInfo;
   you: YouInfo;
   participants: ParticipantInfo[];
+  /** The Active tab: stories still to do plus the one on the board. Finished ones are paged. */
   stories: StoryInfo[];
+  storyCounts: StoryCounts;
   /** The story being estimated, or null. */
   currentStoryId: string | null;
   /** Present once the current story is revealed. */
@@ -150,6 +174,7 @@ export interface RevealedResult {
 /** Pushed (and returned) when the backlog or the current story changes. */
 export interface StoriesChangedEvent {
   stories: StoryInfo[];
+  storyCounts: StoryCounts;
   currentStoryId: string | null;
   result: RevealedResult | null;
 }
@@ -158,12 +183,18 @@ export interface VoteCastEvent {
   participantId: string;
   storyId: string;
   round: number;
+  /** Seconds from the round opening to this card; null when unknown. */
+  voteLatencySeconds: number | null;
 }
 
-/** Pushed (and returned) when the facilitator starts a new round on the same story. */
+/**
+ * Pushed (and returned) when the facilitator starts a new round (Re-vote) or wipes the hidden cards in place
+ * (Clear votes: same round number). Either way every card is gone and the round's clock restarts.
+ */
 export interface RoundReset {
   storyId: string;
   round: number;
+  roundStartedAt: string | null;
 }
 
 /** Pushed (and returned) when the facilitator changes the room's deck. */

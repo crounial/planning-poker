@@ -106,6 +106,35 @@ describe('Players', () => {
     expect(state(rows()[2])).toBe('No vote');
   });
 
+  it('shows how long each card took beside the word Voted', async () => {
+    await show([
+      { ...person('p-1', 'Ada', true), hasVoted: true, voteLatencySeconds: 12 },
+      { ...person('p-2', 'Grace', true), hasVoted: true, voteLatencySeconds: 125 },
+      { ...person('p-3', 'Linus', true), hasVoted: true },
+      person('p-4', 'Margaret', true),
+    ]);
+
+    expect(rows().map((row) => state(row))).toEqual([
+      'Voted · 12s',
+      'Voted · 2m 05s',
+      'Voted',
+      'Waiting to vote',
+    ]);
+  });
+
+  it('keeps the time on a revealed round, and shows none for someone who did not vote', async () => {
+    await show(
+      [
+        { ...person('p-1', 'Ada', true), hasVoted: true, voteLatencySeconds: 3 },
+        { ...person('p-2', 'Grace', true), hasVoted: true, voteLatencySeconds: 9 },
+        { ...person('p-3', 'Linus', true), voteLatencySeconds: 40 },
+      ],
+      { result: revealed },
+    );
+
+    expect(rows().map((row) => state(row))).toEqual(['Voted · 3s', 'Voted · 9s', 'No vote']);
+  });
+
   it('never shows a card before the reveal', async () => {
     await show([{ ...person('p-1', 'Ada', true), hasVoted: true }]);
 

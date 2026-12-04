@@ -14,6 +14,7 @@ import {
   RoundReset,
   StoriesChangedEvent,
   StoryDraftRequest,
+  StoryPage,
   RoomClosedEvent,
   RoomHistory,
   TimerChangedEvent,
@@ -66,6 +67,13 @@ export class RoomsApi {
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 
+  /** Wipes the hidden cards of the current round and restarts its clock. Facilitator only. */
+  clearVotes(code: string): Observable<RoundReset> {
+    return this.http
+      .post<RoundReset>(`/api/rooms/${encodeURIComponent(code)}/clear-votes`, {})
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
   /** Changes the room's card deck. Facilitator only. */
   changeDeck(code: string, request: ChangeDeckRequest): Observable<DeckChangedEvent> {
     return this.http
@@ -88,6 +96,29 @@ export class RoomsApi {
       .patch<StoriesChangedEvent>(
         `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}`,
         request,
+      )
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** One page of a tab's stories (the Active tab is already in the snapshot). */
+  getStories(
+    code: string,
+    tab: 'active' | 'completed' | 'all',
+    offset: number,
+    limit: number,
+  ): Observable<StoryPage> {
+    return this.http
+      .get<StoryPage>(`/api/rooms/${encodeURIComponent(code)}/stories`, {
+        params: { tab, offset, limit },
+      })
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Deletes a story nobody has voted on. Facilitator only. */
+  deleteStory(code: string, storyId: string): Observable<StoriesChangedEvent> {
+    return this.http
+      .delete<StoriesChangedEvent>(
+        `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}`,
       )
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }

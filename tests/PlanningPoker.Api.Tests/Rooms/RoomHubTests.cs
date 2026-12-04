@@ -275,7 +275,8 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         var raw = Assert.Single(adaEvents.Raw);
         using var json = JsonDocument.Parse(raw);
         var names = json.RootElement.EnumerateObject().Select(property => property.Name).Order().ToArray();
-        Assert.Equal(["participantId", "round", "storyId"], names);
+        // How long the card took is shared; which card it was never is.
+        Assert.Equal(["participantId", "round", "storyId", "voteLatencySeconds"], names);
     }
 
     [Fact]

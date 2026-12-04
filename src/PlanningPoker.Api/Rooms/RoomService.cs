@@ -88,6 +88,7 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 SortOrder = 1,
                 CurrentRound = 1,
                 CreatedAt = now,
+                RoundStartedAt = now,
             };
             room.Stories.Add(firstStory);
 
@@ -230,33 +231,121 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
         return new RevealedResult(story.Id, story.CurrentRound, cast, stats, story.FinalEstimate);
     }
 
+    /// <summary>
+    /// Whole seconds from the round opening to a card, or null when the start was not recorded. Never negative, so a
+    /// clock step cannot show a negative time.
+    /// </summary>
+    public static int? VoteLatency(DateTimeOffset? roundStartedAt, DateTimeOffset submittedAt)
+    {
+        return roundStartedAt is { } started
+            ? (int)Math.Max(0, Math.Floor((submittedAt - started).TotalSeconds))
+            : null;
+    }
+
+    /// <summary>The Active tab: stories still to do (pending or voting) and the one on the board, in display order.</summary>
+    private async Task<List<Story>> ActiveStoryRowsAsync(Room room, CancellationToken cancellationToken)
+    {
+        var current = room.CurrentStoryId ?? Guid.Empty;
+        return await db.Stories
+            .AsNoTracking()
+            .Where(s => s.RoomId == room.Id
+                && (s.Id == current || s.Status == StoryStatus.Pending || s.Status == StoryStatus.Voting))
+            .OrderBy(s => s.SortOrder)
+            .ThenBy(s => s.CreatedAt)
+            .ThenBy(s => s.Id)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>How many stories each tab holds.</summary>
+    public async Task<StoryCounts> CountStoriesAsync(Room room, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        var current = room.CurrentStoryId ?? Guid.Empty;
+        var all = await db.Stories.AsNoTracking().CountAsync(s => s.RoomId == room.Id, cancellationToken);
+        var active = await db.Stories.AsNoTracking().CountAsync(
+            s => s.RoomId == room.Id
+                && (s.Id == current || s.Status == StoryStatus.Pending || s.Status == StoryStatus.Voting),
+            cancellationToken);
+        return new StoryCounts(active, all - active, all);
+    }
+
+    /// <summary>One page of a tab's stories, in display order.</summary>
+    public async Task<StoryPage> GetStoryPageAsync(
+        Room room, StoryTab tab, int offset, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        var current = room.CurrentStoryId ?? Guid.Empty;
+        var query = db.Stories.AsNoTracking().Where(s => s.RoomId == room.Id);
+        query = tab switch
+        {
+            StoryTab.Active => query.Where(s => s.Id == current || s.Status == StoryStatus.Pending || s.Status == StoryStatus.Voting),
+            StoryTab.Completed => query.Where(s => s.Id != current && (s.Status == StoryStatus.Revealed || s.Status == StoryStatus.Skipped)),
+            _ => query,
+        };
+        var total = await query.CountAsync(cancellationToken);
+        var rows = await query
+            .OrderBy(s => s.SortOrder)
+            .ThenBy(s => s.CreatedAt)
+            .ThenBy(s => s.Id)
+            .Skip(offset)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+        return new StoryPage(
+            await DescribeStoriesAsync(rows, cancellationToken),
+            total,
+            offset,
+            limit,
+            await CountStoriesAsync(room, cancellationToken));
+    }
+
+    /// <summary>Story rows as the API shows them, with how many cards each has had (counts only, never cards).</summary>
+    private async Task<List<StoryInfo>> DescribeStoriesAsync(IReadOnlyList<Story> rows, CancellationToken cancellationToken)
+    {
+        var ids = rows.Select(s => s.Id).ToList();
+        var counts = ids.Count == 0
+            ? []
+            : await db.Votes
+                .AsNoTracking()
+                .Where(v => ids.Contains(v.StoryId))
+                .GroupBy(v => v.StoryId)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
+        return
+        [
+            .. rows.Select(s => new StoryInfo(
+                s.Id,
+                s.Title,
+                s.Description,
+                s.Status,
+                s.SortOrder,
+                s.CurrentRound,
+                s.FinalEstimate,
+                counts.GetValueOrDefault(s.Id),
+                s.Status == StoryStatus.Voting ? s.RoundStartedAt : null)),
+        ];
+    }
+
     public async Task<RoomSnapshot> BuildSnapshotAsync(Room room, Participant you, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(you);
 
-        var storyRows = await db.Stories
-            .AsNoTracking()
-            .Where(s => s.RoomId == room.Id)
-            .OrderBy(s => s.SortOrder)
-            .ThenBy(s => s.CreatedAt)
-            .ToListAsync(cancellationToken);
-        var stories = storyRows
-            .Select(s => new StoryInfo(s.Id, s.Title, s.Description, s.Status, s.SortOrder, s.CurrentRound, s.FinalEstimate))
-            .ToList();
+        var storyRows = await ActiveStoryRowsAsync(room, cancellationToken);
+        var stories = await DescribeStoriesAsync(storyRows, cancellationToken);
+        var storyCounts = await CountStoriesAsync(room, cancellationToken);
         var current = CurrentStory(room, storyRows);
 
         // Who has voted, and the caller's own card. Other people's cards are never read into the snapshot here.
-        var voters = new HashSet<Guid>();
+        var voters = new Dictionary<Guid, int?>();
         string? myVote = null;
         if (current is not null)
         {
             var votes = await db.Votes
                 .AsNoTracking()
                 .Where(v => v.StoryId == current.Id && v.Round == current.CurrentRound)
-                .Select(v => new { v.ParticipantId, v.CardLabel })
+                .Select(v => new { v.ParticipantId, v.CardLabel, v.SubmittedAt })
                 .ToListAsync(cancellationToken);
-            voters = [.. votes.Select(v => v.ParticipantId)];
+            voters = votes.ToDictionary(v => v.ParticipantId, v => VoteLatency(current.RoundStartedAt, v.SubmittedAt));
             myVote = votes.FirstOrDefault(v => v.ParticipantId == you.Id)?.CardLabel;
         }
 
@@ -268,7 +357,8 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             .ToListAsync(cancellationToken);
         var participants = participantRows
             .Select(p => new ParticipantInfo(
-                p.Id, p.DisplayName, p.Role, p.IsConnected, p.JoinedAt, voters.Contains(p.Id)))
+                p.Id, p.DisplayName, p.Role, p.IsConnected, p.JoinedAt,
+                voters.ContainsKey(p.Id), voters.GetValueOrDefault(p.Id)))
             .ToList();
 
         var result = current is { Status: StoryStatus.Revealed }
@@ -294,6 +384,7 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             new YouInfo(you.Id, you.DisplayName, you.Role, myVote),
             participants,
             stories,
+            storyCounts,
             current?.Id,
             result,
             DescribeTimer(room, clock.GetUtcNow()));
@@ -375,25 +466,19 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 [.. Decks.For(tracked).Select(c => c.Label)]));
     }
 
-    /// <summary>Stories, the current id, and a result if the current story is revealed.</summary>
+    /// <summary>The Active stories, the tab counts, the current id, and a result if the current story is revealed.</summary>
     public async Task<StoriesChangedEvent> BuildStoriesChangedAsync(Room room, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(room);
 
-        var storyRows = await db.Stories
-            .AsNoTracking()
-            .Where(s => s.RoomId == room.Id)
-            .OrderBy(s => s.SortOrder)
-            .ThenBy(s => s.CreatedAt)
-            .ToListAsync(cancellationToken);
-        var stories = storyRows
-            .Select(s => new StoryInfo(s.Id, s.Title, s.Description, s.Status, s.SortOrder, s.CurrentRound, s.FinalEstimate))
-            .ToList();
+        var storyRows = await ActiveStoryRowsAsync(room, cancellationToken);
+        var stories = await DescribeStoriesAsync(storyRows, cancellationToken);
+        var storyCounts = await CountStoriesAsync(room, cancellationToken);
         var current = CurrentStory(room, storyRows);
         var result = current is { Status: StoryStatus.Revealed }
             ? await BuildResultAsync(room, current, cancellationToken)
             : null;
-        return new StoriesChangedEvent(stories, current?.Id, result);
+        return new StoriesChangedEvent(stories, storyCounts, current?.Id, result);
     }
 
     public async Task<CloseRoomOutcome> CloseAsync(

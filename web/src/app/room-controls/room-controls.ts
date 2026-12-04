@@ -12,7 +12,7 @@ const FALLBACK_TIMER_SECONDS = 60;
 
 /**
  * The status banner and the facilitator's round buttons: "Waiting on N players to vote", the result summary once
- * the cards are flipped, then Flip cards (or Re-vote after a reveal), Reset timer and Skip story. Everyone sees
+ * the cards are flipped, then Reset timer, Flip cards (or Re-vote after a reveal), Clear votes and Skip story. Everyone sees
  * the banner; only the facilitator gets the buttons, and only while the room is open. Pause and the timer length
  * are in Settings.
  */
@@ -71,6 +71,14 @@ export class RoomControls {
   protected readonly canRevote = computed(
     () => this.open() && this.isFacilitator() && this.result() !== null,
   );
+  protected readonly canClearVotes = computed(
+    () =>
+      this.open() &&
+      this.isFacilitator() &&
+      this.story() !== null &&
+      this.result() === null &&
+      this.votedCount() > 0,
+  );
   protected readonly canSkip = computed(
     () => this.open() && this.isFacilitator() && this.story() !== null && this.result() === null,
   );
@@ -89,6 +97,15 @@ export class RoomControls {
       return;
     }
     this.run(this.api.revote(this.snapshot().room.code), (reset) =>
+      this.live.applyRoundReset(reset),
+    );
+  }
+
+  protected clearVotes(): void {
+    if (!this.canClearVotes()) {
+      return;
+    }
+    this.run(this.api.clearVotes(this.snapshot().room.code), (reset) =>
       this.live.applyRoundReset(reset),
     );
   }

@@ -245,11 +245,9 @@ internal static class RoomRequestValidation
 
     public static bool TryValidate(
         ReorderStoriesRequest? request,
-        IReadOnlyCollection<Guid> existingIds,
         out IReadOnlyList<Guid>? order,
         out Dictionary<string, string[]> errors)
     {
-        ArgumentNullException.ThrowIfNull(existingIds);
         errors = [];
         order = null;
         if (request is null)
@@ -259,13 +257,10 @@ internal static class RoomRequestValidation
         }
 
         var ids = request.StoryIds ?? [];
-        if (ids.Count != existingIds.Count
-            || ids.Distinct().Count() != ids.Count
-            || ids.Except(existingIds).Any()
-            || existingIds.Except(ids).Any())
+        if (ids.Count == 0 || ids.Distinct().Count() != ids.Count)
         {
             errors[nameof(request.StoryIds)] =
-                ["StoryIds must list every story in the room exactly once."];
+                ["StoryIds must list at least one story, each story once."];
             return false;
         }
 

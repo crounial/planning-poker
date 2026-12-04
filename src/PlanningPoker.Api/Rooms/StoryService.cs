@@ -13,11 +13,12 @@ internal enum StoryCommandStatus
     VotesInProgress,
     AlreadyComplete,
     InvalidOrder,
+    HasVotes,
 }
 
 internal sealed record StoryCommandOutcome(StoryCommandStatus Status, StoriesChangedEvent? Change = null, TimerInfo? Timer = null);
 
-/// <summary>Adds, edits, reorders, skips, and selects stories in a room. Facilitator only.</summary>
+/// <summary>Adds, edits, reorders, skips, selects, and deletes stories in a room. Facilitator only.</summary>
 internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms, TimeProvider clock)
 {
     public async Task<StoryCommandOutcome> AddAsync(
@@ -124,20 +125,26 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var tracked = await StoryRowLock.RoomAsync(db, room.Id, cancellationToken);
-        var stories = await db.Stories
-            .Where(s => s.RoomId == room.Id)
+        // The listed stories take over the places those stories hold (so a tab that hides some stories can reorder
+        // what it shows), which makes listing every story the same as setting the whole order.
+        var listed = await db.Stories
+            .Where(s => s.RoomId == room.Id && order.Contains(s.Id))
             .ToListAsync(cancellationToken);
-        var existing = stories.Select(s => s.Id).ToHashSet();
-        if (order.Count != existing.Count
-            || order.Distinct().Count() != order.Count
-            || order.Any(id => !existing.Contains(id)))
+        if (listed.Count != order.Count || order.Distinct().Count() != order.Count)
         {
             return new StoryCommandOutcome(StoryCommandStatus.InvalidOrder);
         }
 
+        var places = listed
+            .OrderBy(s => s.SortOrder)
+            .ThenBy(s => s.CreatedAt)
+            .ThenBy(s => s.Id)
+            .Select(s => s.SortOrder)
+            .ToList();
+        var byId = listed.ToDictionary(s => s.Id);
         for (var i = 0; i < order.Count; i++)
         {
-            stories.Single(s => s.Id == order[i]).SortOrder = i + 1;
+            byId[order[i]].SortOrder = places[i];
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -198,11 +205,13 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
         if (current is { Status: StoryStatus.Voting })
         {
             current.Status = StoryStatus.Pending;
+            current.RoundStartedAt = null;
         }
 
         if (target.Status is StoryStatus.Pending or StoryStatus.Skipped)
         {
             target.Status = StoryStatus.Voting;
+            target.RoundStartedAt = clock.GetUtcNow();
         }
 
         tracked.CurrentStoryId = target.Id;
@@ -250,6 +259,7 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
         if (target.Status != StoryStatus.Skipped)
         {
             target.Status = StoryStatus.Skipped;
+            target.RoundStartedAt = null;
         }
 
         var wasCurrent = tracked.CurrentStoryId == storyId;
@@ -266,12 +276,87 @@ internal sealed class StoryService(PlanningPokerDbContext db, RoomService rooms,
                 if (locked is not null)
                 {
                     locked.Status = StoryStatus.Voting;
+                    locked.RoundStartedAt = clock.GetUtcNow();
                     tracked.CurrentStoryId = locked.Id;
                 }
             }
             else
             {
                 tracked.CurrentStoryId = null;
+            }
+        }
+
+        var timer = wasCurrent ? RoomService.ClearTimerIfActive(tracked, clock.GetUtcNow()) : null;
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new StoryCommandOutcome(
+            StoryCommandStatus.Changed,
+            await rooms.BuildStoriesChangedAsync(tracked, cancellationToken),
+            timer);
+    }
+
+    /// <summary>
+    /// Deletes a story nobody has voted on. A story with any cast card, in any round, is kept for the history.
+    /// Deleting the story on the board moves the board to the next pending one, as Skip does.
+    /// </summary>
+    public async Task<StoryCommandOutcome> DeleteAsync(
+        Room room,
+        Participant participant,
+        Guid storyId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new StoryCommandOutcome(StoryCommandStatus.RoomClosed);
+        }
+
+        if (!RoomPermissions.CanManageStories(participant.Role))
+        {
+            return new StoryCommandOutcome(StoryCommandStatus.NotFacilitator);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var tracked = await StoryRowLock.RoomAsync(db, room.Id, cancellationToken);
+        var target = await StoryRowLock.ByIdAsync(db, room.Id, storyId, cancellationToken);
+        if (target is null)
+        {
+            return new StoryCommandOutcome(StoryCommandStatus.NotFound);
+        }
+
+        // A cast takes the same row lock, so no card can land between this check and the delete.
+        if (await db.Votes.AnyAsync(v => v.StoryId == storyId, cancellationToken))
+        {
+            return new StoryCommandOutcome(StoryCommandStatus.HasVotes);
+        }
+
+        var wasCurrent = tracked.CurrentStoryId == storyId;
+        if (wasCurrent)
+        {
+            tracked.CurrentStoryId = null;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        db.Stories.Remove(target);
+
+        if (wasCurrent)
+        {
+            var next = await db.Stories
+                .Where(s => s.RoomId == room.Id && s.Id != storyId && s.Status == StoryStatus.Pending)
+                .OrderBy(s => s.SortOrder)
+                .ThenBy(s => s.CreatedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (next is not null)
+            {
+                var locked = await StoryRowLock.ByIdAsync(db, room.Id, next.Id, cancellationToken);
+                if (locked is not null)
+                {
+                    locked.Status = StoryStatus.Voting;
+                    locked.RoundStartedAt = clock.GetUtcNow();
+                    tracked.CurrentStoryId = locked.Id;
+                }
             }
         }
 

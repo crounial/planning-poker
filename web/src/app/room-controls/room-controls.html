@@ -64,10 +64,13 @@
 
   @if (isFacilitator() && open()) {
     <div class="action-grid">
+      <button type="button" class="secondary" [disabled]="busy()" (click)="resetTimer()">
+        Reset timer
+      </button>
       @if (revealed === null) {
         <button
           type="button"
-          class="primary action-wide"
+          class="primary"
           [disabled]="busy() || !canReveal() || votedCount() === 0"
           (click)="reveal()"
         >
@@ -76,15 +79,20 @@
       } @else {
         <button
           type="button"
-          class="primary action-wide"
+          class="primary"
           [disabled]="busy() || !canRevote()"
           (click)="revote()"
         >
           Re-vote
         </button>
       }
-      <button type="button" class="secondary" [disabled]="busy()" (click)="resetTimer()">
-        Reset timer
+      <button
+        type="button"
+        class="secondary"
+        [disabled]="busy() || !canClearVotes()"
+        (click)="clearVotes()"
+      >
+        Clear votes
       </button>
       <button type="button" class="secondary" [disabled]="busy() || !canSkip()" (click)="skip()">
         Skip story
@@ -92,6 +100,8 @@
     </div>
     @if (revealed === null && current !== null && votedCount() === 0) {
       <p class="hint">Flip is available once someone has voted.</p>
+    } @else if (revealed === null && current !== null) {
+      <p class="hint">Clear votes wipes the hidden cards so everyone can vote again.</p>
     } @else if (revealed !== null) {
       <p class="hint">
         Re-vote starts a new round on this story. Earlier votes are kept in the history.

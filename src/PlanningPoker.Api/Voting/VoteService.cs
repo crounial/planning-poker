@@ -15,7 +15,7 @@ internal enum VoteStatus
     NotVoting,
 }
 
-internal sealed record VoteOutcome(VoteStatus Status, Guid StoryId = default, int Round = 0);
+internal sealed record VoteOutcome(VoteStatus Status, Guid StoryId = default, int Round = 0, int? LatencySeconds = null);
 
 internal enum RevealStatus
 {
@@ -39,6 +39,18 @@ internal enum RevoteStatus
 }
 
 internal sealed record RevoteOutcome(RevoteStatus Status, RoundReset? Reset = null, TimerInfo? Timer = null);
+
+internal enum ClearVotesStatus
+{
+    Cleared,
+    RoomClosed,
+    NotFacilitator,
+    NoStory,
+    AlreadyRevealed,
+    NoVotes,
+}
+
+internal sealed record ClearVotesOutcome(ClearVotesStatus Status, RoundReset? Reset = null);
 
 /// <summary>
 /// Casting votes and revealing a round. Both take a row lock on the story being voted on, so a vote can never land
@@ -104,7 +116,8 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new VoteOutcome(VoteStatus.Recorded, story.Id, story.CurrentRound);
+        return new VoteOutcome(
+            VoteStatus.Recorded, story.Id, story.CurrentRound, RoomService.VoteLatency(story.RoundStartedAt, now));
     }
 
     public async Task<RevealOutcome> RevealAsync(Room room, Participant participant, CancellationToken cancellationToken)
@@ -198,10 +211,62 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         story.Status = StoryStatus.Voting;
         story.FinalEstimate = null;
         story.EstimatedAt = null;
+        story.RoundStartedAt = clock.GetUtcNow();
         var timer = RoomService.ClearTimerIfActive(TrackedRoom(room.Id), clock.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new RevoteOutcome(RevoteStatus.Started, new RoundReset(story.Id, story.CurrentRound), timer);
+        return new RevoteOutcome(
+            RevoteStatus.Started, new RoundReset(story.Id, story.CurrentRound, story.RoundStartedAt), timer);
+    }
+
+    /// <summary>
+    /// Wipes the cards of the round still being voted on, in place: the round number stays, the round's clock
+    /// restarts, and the countdown is left alone. A revealed round is not cleared (Re-vote starts a new one).
+    /// </summary>
+    public async Task<ClearVotesOutcome> ClearVotesAsync(
+        Room room,
+        Participant participant,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new ClearVotesOutcome(ClearVotesStatus.RoomClosed);
+        }
+
+        if (!RoomPermissions.CanClearVotes(participant.Role))
+        {
+            return new ClearVotesOutcome(ClearVotesStatus.NotFacilitator);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var story = await StoryRowLock.CurrentAsync(db, room.Id, cancellationToken);
+        if (story is null || story.Status is StoryStatus.Pending or StoryStatus.Skipped)
+        {
+            return new ClearVotesOutcome(ClearVotesStatus.NoStory);
+        }
+
+        if (story.Status == StoryStatus.Revealed)
+        {
+            return new ClearVotesOutcome(ClearVotesStatus.AlreadyRevealed);
+        }
+
+        var cast = await db.Votes
+            .Where(v => v.StoryId == story.Id && v.Round == story.CurrentRound)
+            .ToListAsync(cancellationToken);
+        if (cast.Count == 0)
+        {
+            return new ClearVotesOutcome(ClearVotesStatus.NoVotes);
+        }
+
+        db.Votes.RemoveRange(cast);
+        story.RoundStartedAt = clock.GetUtcNow();
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new ClearVotesOutcome(
+            ClearVotesStatus.Cleared, new RoundReset(story.Id, story.CurrentRound, story.RoundStartedAt));
     }
 
     private Room TrackedRoom(Guid roomId) => db.Rooms.Local.First(r => r.Id == roomId);
