@@ -1,4 +1,8 @@
+using PlanningPoker.Infrastructure;
+
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddPlanningPokerInfrastructure();
 
 var app = builder.Build();
 

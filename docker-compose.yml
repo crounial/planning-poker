@@ -1,9 +1,8 @@
 # Local development database: SQL Server 2025 (Linux container), localhost only.
 #
-# This is a stub for chunk 1. The application does not connect to it until chunk 2.
-#
 #   1. Copy .env.example to .env and set MSSQL_SA_PASSWORD (the .env file is gitignored).
-#   2. docker compose up -d
+#   2. docker compose up -d --wait
+#   3. Point the API at it with user secrets and apply migrations; see README.md ("Database").
 #
 # ACCEPT_EULA=Y below accepts the SQL Server Developer edition license terms on your behalf;
 # read them first: https://go.microsoft.com/fwlink/?linkid=857698
@@ -22,6 +21,12 @@ services:
       - "127.0.0.1:1433:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -b -Q "SELECT 1"']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
 volumes:
   sqlserver-data:

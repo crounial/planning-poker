@@ -2,7 +2,7 @@ namespace PlanningPoker.Infrastructure;
 
 /// <summary>
 /// Marker type used to reference this assembly (for example from tests).
-/// The EF Core DbContext and migrations arrive in chunk 2.
+/// The DbContext and migrations live under Persistence.
 /// </summary>
 public static class AssemblyMarker
 {
