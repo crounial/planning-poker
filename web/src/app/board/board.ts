@@ -58,6 +58,43 @@ export class Board {
 
   protected readonly name = cardName;
 
+  protected readonly facilitator = computed(() => this.snapshot().you.role === 'Facilitator');
+
+  /**
+   * Arrow keys, Home and End move between the cards (every card also stays a tab stop). Moving focus, not picking:
+   * Enter or Space picks the card that has it.
+   */
+  protected deckKey(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    const group = event.currentTarget as HTMLElement;
+    if (!target?.classList.contains('playing-card')) {
+      return;
+    }
+    const cards = Array.from(group.querySelectorAll<HTMLElement>('button.playing-card'));
+    const at = cards.indexOf(target);
+    let next: number;
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        next = (at + 1) % cards.length;
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        next = (at - 1 + cards.length) % cards.length;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = cards.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    cards[next]?.focus();
+  }
+
   protected vote(card: string): void {
     if (this.busy() || !this.canVote()) {
       return;

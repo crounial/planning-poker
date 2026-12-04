@@ -5,7 +5,15 @@
 <section class="board" aria-labelledby="board-heading">
   @if (current === null) {
     <h2 id="board-heading" class="board-title">Estimate</h2>
-    <p class="hint board-note">No story is being estimated.</p>
+    <p class="hint board-note">
+      @if (!open()) {
+        This room is closed, so voting has ended.
+      } @else if (facilitator()) {
+        No story is being estimated. Add one with + New, or pick one in the list below.
+      } @else {
+        No story is being estimated. The facilitator will open one.
+      }
+    </p>
   } @else {
     <h2 id="board-heading" class="board-title">
       {{ current.title }}
@@ -24,13 +32,13 @@
     }
 
     @if (canVote()) {
-      <div class="deck" role="group" aria-label="Your card">
+      <div class="deck" role="group" aria-label="Your card" (keydown)="deckKey($event)">
         @for (card of snap.room.cards; track card) {
           <button
             type="button"
             class="poker-card playing-card"
             [attr.aria-pressed]="snap.you.vote === card"
-            [disabled]="busy()"
+            [attr.aria-disabled]="busy() ? 'true' : null"
             (click)="vote(card)"
           >
             <app-card-face [card]="card" />

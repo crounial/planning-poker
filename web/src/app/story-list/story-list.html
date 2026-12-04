@@ -42,6 +42,9 @@
           No stories yet.
         } @else if (tab() === 'active') {
           Nothing left to estimate.
+          @if (facilitator() && !closed()) {
+            Add a story with + New.
+          }
         } @else {
           No completed stories yet.
         }
@@ -128,6 +131,7 @@
         @for (message of pageProblem(); track message) {
           <p>{{ message }}</p>
         }
+        <button type="button" class="secondary" (click)="retryPages()">Try again</button>
       </div>
     }
   </div>
@@ -200,7 +204,12 @@
         </button>
       }
       @if (confirmingDelete() === picked.id) {
-        <span class="story-confirm" role="group" [attr.aria-label]="'Delete ' + picked.title + '?'">
+        <span
+          class="story-confirm"
+          role="group"
+          [attr.aria-label]="'Delete ' + picked.title + '?'"
+          (keydown)="confirmKey($event, picked)"
+        >
           <span class="story-confirm-text">Delete this story?</span>
           <button
             type="button"

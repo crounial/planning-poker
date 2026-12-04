@@ -143,10 +143,72 @@ describe('Board', () => {
     expect(root.querySelector('button')).toBeNull();
   });
 
-  it('says so when there is no current story', async () => {
+  it('says so when there is no current story, and what to do about it', async () => {
     await show({ stories: [], currentStoryId: null });
-
     expect(root.querySelector('.deck')).toBeNull();
-    expect(text(fixture)).toContain('No story is being estimated.');
+    expect(text(fixture)).toContain('No story is being estimated. The facilitator will open one.');
+
+    const facilitator = {
+      you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator' as const, vote: null },
+    };
+    fixture.destroy();
+    await show({ ...facilitator, stories: [], currentStoryId: null });
+    expect(text(fixture)).toContain('Add one with + New, or pick one in the list below.');
+
+    fixture.destroy();
+    await show({
+      ...facilitator,
+      stories: [],
+      currentStoryId: null,
+      room: { ...snapshot.room, status: 'Closed' },
+    });
+    expect(text(fixture)).toContain('This room is closed, so voting has ended.');
+  });
+
+  describe('keyboard', () => {
+    const cardButtons = (): HTMLButtonElement[] => [
+      ...root.querySelectorAll<HTMLButtonElement>('.deck button.playing-card'),
+    ];
+    const press = (key: string): void => {
+      (document.activeElement as HTMLElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+      );
+    };
+
+    it('moves focus between the cards with the arrow keys, wrapping at the ends', async () => {
+      await show({});
+      const [s, m, l] = cardButtons();
+      s.focus();
+
+      press('ArrowRight');
+      expect(document.activeElement).toBe(m);
+      press('ArrowDown');
+      expect(document.activeElement).toBe(l);
+      press('ArrowRight');
+      expect(document.activeElement).toBe(s);
+      press('ArrowLeft');
+      expect(document.activeElement).toBe(l);
+      press('ArrowUp');
+      expect(document.activeElement).toBe(m);
+      press('Home');
+      expect(document.activeElement).toBe(s);
+      press('End');
+      expect(document.activeElement).toBe(l);
+    });
+
+    it('leaves other keys alone, and moving focus does not pick a card', async () => {
+      await show({});
+      const [s] = cardButtons();
+      s.focus();
+      const event = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
+
+      s.dispatchEvent(event);
+      press('ArrowRight');
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(cardButtons().every((card) => card.getAttribute('aria-pressed') === 'false')).toBe(
+        true,
+      );
+    });
   });
 });

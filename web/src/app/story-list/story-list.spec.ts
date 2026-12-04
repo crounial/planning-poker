@@ -219,6 +219,28 @@ describe('StoryList', () => {
     expect(rowTitles()).toEqual(['Story 1']);
   });
 
+  it('tells the facilitator how to add a story when nothing is left to estimate', async () => {
+    await show({
+      stories: [],
+      currentStoryId: null,
+      storyCounts: { active: 0, completed: 3, all: 3 },
+    });
+    expect(text(fixture).replace(/\s+/g, ' ')).toContain(
+      'Nothing left to estimate. Add a story with + New.',
+    );
+  });
+
+  it('does not tell a voter to add a story', async () => {
+    await show({
+      stories: [],
+      currentStoryId: null,
+      storyCounts: { active: 0, completed: 3, all: 3 },
+      you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
+    });
+    expect(text(fixture)).toContain('Nothing left to estimate.');
+    expect(text(fixture)).not.toContain('Add a story');
+  });
+
   it('says so when there are no stories at all', async () => {
     await show({ stories: [], currentStoryId: null });
     expect(text(fixture)).toContain('No stories yet.');
@@ -656,6 +678,38 @@ describe('StoryList', () => {
       expect(text(fixture)).toContain('Deleted Login page.');
     });
 
+    it('backs out of the confirmation with Escape and returns focus to Delete', async () => {
+      await show();
+      rowButton('Login page').click();
+      await settle(fixture);
+      button('Delete')?.click();
+      await settle(fixture);
+
+      document
+        .getElementById('story-delete-confirm')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await settle(fixture);
+
+      expect(root.querySelector('.story-confirm')).toBeNull();
+      expect(document.activeElement?.id).toBe('story-delete-s-2');
+    });
+
+    it('puts focus on the list after a delete, because the row and its button are gone', async () => {
+      await show();
+      rowButton('Login page').click();
+      await settle(fixture);
+      button('Delete')?.click();
+      await settle(fixture);
+      button('Delete story')?.click();
+      await settle(fixture);
+
+      http.expectOne('/api/rooms/ABC234/stories/s-2').flush(deletedChange);
+      refreshFromLive();
+      await settle(fixture);
+
+      expect(document.activeElement).toBe(root.querySelector('.story-viewport'));
+    });
+
     it('lets you back out of the confirmation without sending anything', async () => {
       await show();
       rowButton('Login page').click();
@@ -839,6 +893,14 @@ describe('StoryList', () => {
       await settle(fixture);
 
       expect(root.querySelector('[role="alert"]')?.textContent).toContain('Nope');
+
+      button('Try again')?.click();
+      await settle(fixture);
+      answerPage('completed', range(0, 2));
+      await settle(fixture);
+
+      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(rowTitles()).toEqual(['Done 0', 'Done 1']);
     });
 
     it('sends only the loaded stories when reordering, and keeps the dragged order until the reload', async () => {

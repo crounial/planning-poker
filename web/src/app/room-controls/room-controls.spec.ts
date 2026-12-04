@@ -297,6 +297,59 @@ describe('RoomControls', () => {
       );
     });
 
+    it('keeps keyboard focus in the button grid when Flip turns into Re-vote', async () => {
+      await show({
+        ...facilitator,
+        participants: [{ ...person('p-1', 'Ada', true), hasVoted: true }],
+      });
+      button('Flip cards')?.focus();
+      expect(document.activeElement).toBe(button('Flip cards'));
+
+      button('Flip cards')?.click();
+      http.expectOne('/api/rooms/ABC234/reveal').flush(near);
+      fixture.componentRef.setInput('snapshot', TestBed.inject(RoomLive).snapshot());
+      await settle(fixture);
+
+      expect(document.activeElement).toBe(button('Re-vote'));
+    });
+
+    it('moves focus to a button that is still on when the focused one switches off', async () => {
+      await show({
+        ...facilitator,
+        participants: [{ ...person('p-1', 'Ada', true), hasVoted: true }],
+      });
+      button('Clear votes')?.focus();
+
+      button('Clear votes')?.click();
+      http
+        .expectOne('/api/rooms/ABC234/clear-votes')
+        .flush({ storyId: 's-1', round: 1, roundStartedAt: '2026-12-04T03:05:00+00:00' });
+      fixture.componentRef.setInput('snapshot', TestBed.inject(RoomLive).snapshot());
+      await settle(fixture);
+
+      expect(button('Clear votes')?.disabled).toBe(true);
+      const active = document.activeElement as HTMLButtonElement;
+      expect(root.querySelector('.action-grid')?.contains(active)).toBe(true);
+      expect(active.disabled).toBe(false);
+    });
+
+    it('does not take focus from somewhere else on the page', async () => {
+      await show({
+        ...facilitator,
+        participants: [{ ...person('p-1', 'Ada', true), hasVoted: true }],
+      });
+      const elsewhere = document.createElement('input');
+      document.body.appendChild(elsewhere);
+      elsewhere.focus();
+
+      button('Flip cards')?.click();
+      http.expectOne('/api/rooms/ABC234/reveal').flush(near);
+      await settle(fixture);
+
+      expect(document.activeElement).toBe(elsewhere);
+      elsewhere.remove();
+    });
+
     it('skips the current story', async () => {
       await show(facilitator);
 

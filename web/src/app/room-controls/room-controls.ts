@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { Observable, switchMap } from 'rxjs';
 import { ApiError } from '../rooms/api-error';
 import { ParticipantInfo, RevealedResult, RoomSnapshot, StoryInfo } from '../rooms/models';
@@ -24,6 +33,7 @@ const FALLBACK_TIMER_SECONDS = 60;
 export class RoomControls {
   private readonly api = inject(RoomsApi);
   private readonly live = inject(RoomLive);
+  private readonly injector = inject(Injector);
 
   readonly snapshot = input.required<RoomSnapshot>();
 
@@ -138,16 +148,42 @@ export class RoomControls {
     );
   }
 
+  /**
+   * Pressing a button here can swap it for another (Flip becomes Re-vote) or switch it off (Clear votes), which would
+   * drop keyboard focus to the page. If that happened, put focus on the primary button, or the first one still on.
+   */
+  private keepFocusInGrid(): void {
+    afterNextRender(
+      () => {
+        const grid = document.querySelector('.action-grid');
+        const active = document.activeElement;
+        if (!grid || (grid.contains(active) && !(active as HTMLButtonElement).disabled)) {
+          return;
+        }
+        const buttons = Array.from(
+          grid.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+        );
+        (buttons.find((b) => b.classList.contains('primary')) ?? buttons[0])?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
   private run<T>(work: Observable<T>, apply: (value: T) => void): void {
     if (this.busy()) {
       return;
     }
+    const grid = document.querySelector('.action-grid');
+    const hadFocus = grid?.contains(document.activeElement) ?? false;
     this.busy.set(true);
     this.problem.set([]);
     work.subscribe({
       next: (value) => {
         this.busy.set(false);
         apply(value);
+        if (hadFocus) {
+          this.keepFocusInGrid();
+        }
       },
       error: (error: ApiError) => {
         this.busy.set(false);

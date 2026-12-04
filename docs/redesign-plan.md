@@ -1,7 +1,7 @@
 # Room page redesign plan
 
-Status: **approved by crowndog with every recommended default** (see "Decisions"). Implemented in four chunks;
-this file is the reference for all of them.
+Status: **complete.** Approved by crowndog with every recommended default (see "Decisions") and implemented in
+four chunks; this file is the reference for all of them.
 
 ## Why
 
@@ -62,7 +62,7 @@ Both themes must meet WCAG AA (text 4.5:1, borders and status dots 3:1) and the 
 
 ## Chunks
 
-Status: chunks 1, 2 and 3 are done; 4 is next.
+Status: all four chunks are done.
 
 1. **Shell, cards, sidebar (no new API).** Two-column layout, playing-card grid, status banner and results,
    roster with status dots, Invite collapse, name + avatar in the header, compact theme control, Settings
@@ -78,3 +78,11 @@ Status: chunks 1, 2 and 3 are done; 4 is next.
    (migration `AddStoryRoundStartedAt`) and `voteLatencySeconds`. Clear votes sits in the sidebar grid next to
    Re-vote, which stays after the flip.
 4. **Polish.** Keyboard pass, empty and error states, README and screenshots, full suite.
+   Done: arrow keys, Home and End move between the deck cards (each card stays a tab stop); the deck uses
+   `aria-disabled` while a vote is saved so focus is never dropped; focus stays in the sidebar button grid when
+   Flip becomes Re-vote or Clear votes switches off; Escape cancels the delete confirmation; after a delete
+   focus goes to the list. Empty states say what to do for the facilitator and for everyone else, and a failed
+   page load has "Try again". Screenshots of the whole room page are in `docs/screenshots/` (see the README).
+   One deviation from this plan: the story on the board can be deleted while it has no votes (the board then
+   moves on to the next story), because that is the same rule as any other story and is the useful case for a
+   story added by mistake; the plan text said "not the current story".

@@ -244,7 +244,32 @@ export class StoryList {
     }
     this.confirmingDelete.set(null);
     this.announcement.set(`Deleted ${story.title}.`);
-    void this.send(this.api.deleteStory(this.snapshot().room.code, story.id));
+    void this.send(this.api.deleteStory(this.snapshot().room.code, story.id)).then((ok) => {
+      if (ok) {
+        // The row and the buttons for it are gone, so put focus on the list (or New, when it is empty).
+        afterNextRender(
+          () =>
+            (
+              document.querySelector<HTMLElement>('.story-viewport') ??
+              document.querySelector<HTMLElement>('.stories-new')
+            )?.focus(),
+          { injector: this.injector },
+        );
+      }
+    });
+  }
+
+  /** Escape backs out of the delete confirmation. */
+  protected confirmKey(event: KeyboardEvent, story: StoryInfo): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.cancelDelete(story);
+    }
+  }
+
+  protected retryPages(): void {
+    void this.refreshPages(this.tab());
   }
 
   protected openNew(): void {
