@@ -47,16 +47,19 @@ describe('authGuard', () => {
     ).toBe(true);
   });
 
-  it('lets everyone through when the server has no GitHub settings', async () => {
-    expect(
-      await runWith('/r/ABC234', {
-        enabled: false,
-        organization: null,
-        signedIn: false,
-        sessionEnded: false,
-        account: null,
-      }),
-    ).toBe(true);
+  it('lets nobody into rooms when the server has no GitHub settings: the sign-in page explains', async () => {
+    const result = await runWith('/r/ABC234', {
+      enabled: false,
+      organization: null,
+      signedIn: false,
+      sessionEnded: false,
+      account: null,
+    });
+
+    expect(result).toBeInstanceOf(UrlTree);
+    expect(TestBed.inject(Router).serializeUrl(result as UrlTree)).toBe(
+      '/login?returnUrl=%2Fr%2FABC234',
+    );
   });
 
   it('sends a signed-out visitor to the sign-in page and remembers where they were going', async () => {

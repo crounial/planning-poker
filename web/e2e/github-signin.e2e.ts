@@ -87,9 +87,9 @@ test('signing out ends the session for good', async ({ browser }) => {
     await chip(page).getByRole('button', { name: 'Sign out' }).click();
 
     await expect(chip(page)).toBeHidden();
-    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
     expect((await page.request.get('/api/auth/me')).status()).toBe(200);
     expect(
       ((await (await page.request.get('/api/auth/me')).json()) as { signedIn: boolean }).signedIn,
@@ -114,7 +114,7 @@ test('someone outside the organization sees the 403 page and gets no session', a
     await expect(page.getByText('You signed in as nora.')).toBeVisible();
     await expect(chip(page)).toBeHidden();
     await page.goto('/');
-    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
 
     // The server itself answers 403 for this route (the dev server on 4200 serves the same page with 200).
     const direct = await request.get('http://localhost:5080/access-denied?reason=not-member');

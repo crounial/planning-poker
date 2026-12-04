@@ -6,13 +6,48 @@
     </h2>
     <app-timer-clock [snapshot]="snap" />
   </div>
+
+  @if (canTakeOver()) {
+    <div class="take-over">
+      @if (facilitatorOffline()) {
+        <p class="hint facilitator-offline">{{ facilitator()?.displayName }} is offline.</p>
+      }
+      <button
+        type="button"
+        class="take-over-button"
+        [class.primary]="facilitatorOffline()"
+        [class.secondary]="!facilitatorOffline()"
+        [disabled]="busy()"
+        (click)="takeOver()"
+      >
+        {{
+          facilitatorOffline() ? 'Facilitator is offline. Take over' : 'Take over as facilitator'
+        }}
+      </button>
+    </div>
+  }
+  @if (problem(); as message) {
+    <p class="alert facilitator-problem" role="alert">{{ message }}</p>
+  }
+
   <ul class="participants">
     @for (row of rows(); track row.person.id) {
-      <li [class.player-offline]="row.dot === 'offline'">
-        <app-avatar [name]="row.person.displayName" [dot]="row.dot" />
+      <li
+        [class.player-offline]="row.dot === 'offline'"
+        tabindex="-1"
+        [attr.data-participant]="row.person.id"
+      >
+        <app-avatar
+          [name]="row.person.displayName"
+          [dot]="row.dot"
+          [photo]="row.person.avatarUrl"
+        />
         <span class="player-text">
-          <span class="player-name">
+          <span class="player-name" [attr.title]="row.person.login ? '@' + row.person.login : null">
             {{ row.person.displayName }}
+            @if (row.login) {
+              <span class="player-login">&#64;{{ row.login }}</span>
+            }
             @if (row.isYou) {
               <span class="you-tag">you</span>
             }
@@ -24,6 +59,16 @@
             row.state
           }}</span>
         </span>
+        @if (row.canAssign) {
+          <button
+            type="button"
+            class="secondary assign-button"
+            [disabled]="busy()"
+            (click)="assign(row.person)"
+          >
+            Make facilitator<span class="visually-hidden"> {{ row.person.displayName }}</span>
+          </button>
+        }
         @if (row.card !== null) {
           <strong class="vote-card">{{ row.card }}</strong>
         }
@@ -32,4 +77,18 @@
       <li class="hint">Nobody is here yet.</li>
     }
   </ul>
+
+  @if (activity().length > 0) {
+    <section class="activity" aria-labelledby="activity-heading">
+      <h3 id="activity-heading">Activity</h3>
+      <ol>
+        @for (change of activity(); track change.at + change.toParticipantId) {
+          <li>
+            <time [attr.datetime]="change.at">{{ change.at | date: 'shortTime' }}</time>
+            {{ activityLine(change) }}
+          </li>
+        }
+      </ol>
+    </section>
+  }
 </section>

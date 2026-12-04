@@ -6,16 +6,13 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { AuthService } from '../auth/auth.service';
 import { ApiError, toApiError } from '../rooms/api-error';
 import { isWellFormedCode } from '../rooms/join-code';
 import { JoinRole, ParticipantSession } from '../rooms/models';
 import { RoomsApi, normalizeCode } from '../rooms/rooms-api';
-import { SessionStore } from '../rooms/session-store';
-
-function notBlank(control: AbstractControl<string>): ValidationErrors | null {
-  return control.value.trim().length === 0 ? { required: true } : null;
-}
 
 function wellFormedCode(control: AbstractControl<string>): ValidationErrors | null {
   return isWellFormedCode(normalizeCode(control.value)) ? null : { code: true };
@@ -27,13 +24,13 @@ function wellFormedCode(control: AbstractControl<string>): ValidationErrors | nu
  */
 @Component({
   selector: 'app-join-form',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, RouterLink],
   templateUrl: './join-form.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class JoinForm {
   private readonly api = inject(RoomsApi);
-  private readonly session = inject(SessionStore);
+  protected readonly auth = inject(AuthService);
   private readonly fb = inject(NonNullableFormBuilder);
 
   readonly fixedCode = input<string | null>(null);
@@ -41,7 +38,6 @@ export class JoinForm {
 
   protected readonly form = this.fb.group({
     code: ['', [wellFormedCode]],
-    displayName: ['', [notBlank, Validators.maxLength(50)]],
     role: this.fb.control<JoinRole>('Voter'),
     passphrase: ['', [Validators.maxLength(100)]],
   });
@@ -49,7 +45,7 @@ export class JoinForm {
   protected readonly submitting = signal(false);
   protected readonly error = signal<ApiError | null>(null);
 
-  protected invalid(name: 'code' | 'displayName'): boolean {
+  protected invalid(name: 'code'): boolean {
     const control = this.form.controls[name];
     return control.invalid && control.touched;
   }
@@ -60,7 +56,7 @@ export class JoinForm {
 
     const fixed = this.fixedCode();
     const needsCode = fixed === null;
-    if (this.form.controls.displayName.invalid || (needsCode && this.form.controls.code.invalid)) {
+    if (needsCode && this.form.controls.code.invalid) {
       return;
     }
 
@@ -71,12 +67,10 @@ export class JoinForm {
     try {
       const session = await firstValueFrom(
         this.api.joinRoom(code, {
-          displayName: value.displayName.trim(),
           role: value.role,
           ...(value.passphrase ? { passphrase: value.passphrase } : {}),
         }),
       );
-      this.session.remember(session);
       this.joined.emit(session);
     } catch (error) {
       this.error.set(toApiError(error));

@@ -1,12 +1,19 @@
 import { TestBed } from '@angular/core/testing';
 import { fakeHubFactory, person, snapshot, tick } from '../../testing/test-helpers';
-import { RoomSnapshot } from './models';
+import { FacilitatorActivity, RoomSnapshot } from './models';
 import { HUB_CONNECTION_FACTORY } from './room-hub';
 import { RoomLive } from './room-live';
 
 const initial: RoomSnapshot = {
   ...snapshot,
-  you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+  you: {
+    participantId: 'p-1',
+    displayName: 'Ada',
+    role: 'Facilitator',
+    vote: null,
+    login: null,
+    avatarUrl: null,
+  },
   participants: [person('p-1', 'Ada', false, '2026-12-04T03:00:00+00:00')],
 };
 
@@ -514,6 +521,112 @@ describe('RoomLive', () => {
       live.applyRevealed(result);
 
       expect(live.snapshot()).toBeNull();
+    });
+  });
+
+  describe('facilitator changes', () => {
+    const change = (overrides: Partial<FacilitatorActivity> = {}): FacilitatorActivity => ({
+      kind: 'TookOver',
+      at: '2026-12-04T03:10:00+00:00',
+      fromParticipantId: 'p-1',
+      fromName: 'Ada',
+      toParticipantId: 'p-2',
+      toName: 'Grace',
+      byParticipantId: 'p-2',
+      byName: 'Grace',
+      ...overrides,
+    });
+    const two: RoomSnapshot = {
+      ...initial,
+      participants: [
+        { ...person('p-1', 'Ada', true), role: 'Facilitator' },
+        person('p-2', 'Grace', true),
+      ],
+    };
+
+    it('moves the role: the old facilitator becomes a voter, the new one the facilitator', () => {
+      live.start('ABC234', two);
+
+      hubs.last().emit('facilitatorChanged', { revision: 2, change: change() });
+
+      expect(live.snapshot()?.participants.map((p) => p.role)).toEqual(['Voter', 'Facilitator']);
+      expect(live.snapshot()?.you.role).toBe('Voter');
+      expect(live.snapshot()?.facilitatorRevision).toBe(2);
+      expect(live.snapshot()?.facilitatorActivity[0]).toEqual(change());
+      expect(live.announcement()).toBe('Grace is now the facilitator');
+    });
+
+    it('turns your own controls on when you are the new facilitator', () => {
+      live.start('ABC234', { ...two, you: { ...two.you, participantId: 'p-2', role: 'Voter' } });
+
+      hubs.last().emit('facilitatorChanged', { revision: 2, change: change() });
+
+      expect(live.snapshot()?.you.role).toBe('Facilitator');
+      expect(live.announcement()).toBe('You are now the facilitator');
+    });
+
+    it('says who assigned the role', () => {
+      live.start('ABC234', two);
+
+      hubs.last().emit('facilitatorChanged', {
+        revision: 2,
+        change: change({ kind: 'Assigned', byParticipantId: 'p-1', byName: 'Ada' }),
+      });
+
+      expect(live.announcement()).toBe('Ada made Grace the facilitator');
+    });
+
+    it('applies a change once, and keeps only the latest ten lines', () => {
+      const many = Array.from({ length: 10 }, (_, i) => change({ at: `2026-12-04T03:0${i}:00Z` }));
+      live.start('ABC234', { ...two, facilitatorActivity: many, facilitatorRevision: 10 });
+
+      hubs.last().emit('facilitatorChanged', { revision: 10, change: change() });
+      expect(live.snapshot()?.facilitatorActivity).toEqual(many);
+
+      hubs.last().emit('facilitatorChanged', { revision: 11, change: change({ toName: 'New' }) });
+      expect(live.snapshot()?.facilitatorActivity).toHaveLength(10);
+      expect(live.snapshot()?.facilitatorActivity[0].toName).toBe('New');
+    });
+
+    it('takes the answer of a facilitator call as the fresh state, but never an older one', () => {
+      live.start('ABC234', two);
+      const fresh: RoomSnapshot = {
+        ...two,
+        you: { ...two.you, role: 'Facilitator' },
+        facilitatorRevision: 2,
+        facilitatorActivity: [change()],
+      };
+
+      live.applySnapshot(fresh);
+      expect(live.snapshot()).toEqual(fresh);
+      expect(live.announcement()).toBe('Grace is now the facilitator');
+
+      live.applySnapshot({ ...two, facilitatorRevision: 1 });
+      expect(live.snapshot()).toEqual(fresh);
+    });
+  });
+
+  describe('access revoked', () => {
+    it('stops the connection and reports that access was removed', async () => {
+      live.start('ABC234', initial);
+      await tick();
+      const hub = hubs.last();
+      expect(live.revoked()).toBe(false);
+
+      hub.emit('accessRevoked');
+
+      expect(live.revoked()).toBe(true);
+      expect(live.status()).toBe('offline');
+      expect(hub.stopped).toBe(1);
+    });
+
+    it('is forgotten when a room is started again', async () => {
+      live.start('ABC234', initial);
+      hubs.last().emit('accessRevoked');
+
+      live.start('ABC234', initial);
+
+      expect(live.revoked()).toBe(false);
     });
   });
 });

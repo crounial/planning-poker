@@ -23,7 +23,14 @@ describe('DeckPicker', () => {
 
   const ada: RoomSnapshot = {
     ...snapshot,
-    you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+    you: {
+      participantId: 'p-1',
+      displayName: 'Ada',
+      role: 'Facilitator',
+      vote: null,
+      login: null,
+      avatarUrl: null,
+    },
     participants: [
       { ...person('p-1', 'Ada', true), role: 'Facilitator' },
       person('p-2', 'Grace', true),

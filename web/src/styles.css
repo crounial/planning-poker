@@ -1517,6 +1517,13 @@ button.danger {
   background: var(--border);
 }
 
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .link-button {
   border: none;
   background: none;
@@ -1548,4 +1555,70 @@ button.danger {
 
 .session-ended {
   max-width: 62rem;
+}
+
+/* Facilitator hand-over (chunk G3) */
+.take-over {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0 0 0.6rem;
+}
+
+.take-over p {
+  margin: 0;
+}
+
+.take-over-button {
+  width: 100%;
+}
+
+.facilitator-problem {
+  margin: 0 0 0.6rem;
+}
+
+.players .participants li:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.assign-button {
+  flex: none;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+.player-login {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+
+.activity {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.activity h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.activity ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.activity li {
+  padding: 0.1rem 0;
+}
+
+.activity time {
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.35rem;
+  color: var(--text);
 }

@@ -131,7 +131,14 @@ describe('Board', () => {
 
   it('shows no cards to an observer, only the result after a reveal', async () => {
     const observer = {
-      you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer' as const, vote: null },
+      you: {
+        participantId: 'p-3',
+        displayName: 'Linus',
+        role: 'Observer' as const,
+        vote: null,
+        login: null,
+        avatarUrl: null,
+      },
     };
     await show(observer);
     expect(root.querySelector('.deck')).toBeNull();
@@ -149,7 +156,14 @@ describe('Board', () => {
     expect(text(fixture)).toContain('No story is being estimated. The facilitator will open one.');
 
     const facilitator = {
-      you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator' as const, vote: null },
+      you: {
+        participantId: 'p-1',
+        displayName: 'Ada',
+        role: 'Facilitator' as const,
+        vote: null,
+        login: null,
+        avatarUrl: null,
+      },
     };
     fixture.destroy();
     await show({ ...facilitator, stories: [], currentStoryId: null });

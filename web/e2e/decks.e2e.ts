@@ -1,29 +1,5 @@
-import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { closeSettings, openSettings } from './support';
-
-const shotsDir = process.env['E2E_SHOTS_DIR'];
-
-async function shot(page: Page, name: string): Promise<void> {
-  if (shotsDir) {
-    mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: join(shotsDir, `${name}.png`), fullPage: true });
-  }
-}
-
-async function newPerson(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
-  return { context, page: await context.newPage() };
-}
-
-async function dismissToken(page: Page): Promise<void> {
-  const dismiss = page.getByRole('button', { name: 'Dismiss' });
-  if (await dismiss.isVisible()) {
-    await dismiss.click();
-    await expect(page.getByText('Save your access token')).toBeHidden();
-  }
-}
+import { expect, test } from '@playwright/test';
+import { closeSettings, openSettings, shot, newPerson, signIn } from './support';
 
 test('the facilitator can change the deck until someone votes, and a custom deck can carry values', async ({
   browser,
@@ -32,20 +8,16 @@ test('the facilitator can change the deck until someone votes, and a custom deck
   const grace = await newPerson(browser);
 
   try {
-    await ada.page.goto('/');
+    await signIn(ada.page, 'Ada');
     const create = ada.page.locator('app-create-room-form');
     await create.getByLabel('Room name').fill('Deck lab');
-    await create.getByLabel('Your name').fill('Ada');
     await create.getByRole('button', { name: 'Create room' }).click();
     await expect(ada.page.getByRole('heading', { level: 1, name: 'Deck lab' })).toBeVisible();
     const code = (await ada.page.locator('.code-large').innerText()).trim();
-    await dismissToken(ada.page);
 
-    await grace.page.goto(`/r/${code}`);
-    await grace.page.getByLabel('Your name').fill('Grace');
+    await signIn(grace.page, 'Grace', `/r/${code}`);
     await grace.page.getByRole('button', { name: 'Join room' }).click();
     await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
-    await dismissToken(grace.page);
 
     // The deck lives in Settings, which only the facilitator has; everyone else only has History.
     await openSettings(ada.page);

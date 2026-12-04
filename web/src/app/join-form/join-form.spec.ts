@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { ParticipantSession } from '../rooms/models';
-import { SessionStore } from '../rooms/session-store';
 import { click, session, submit, text, typeInto, settle } from '../../testing/test-helpers';
 import { JoinForm } from './join-form';
 
@@ -15,7 +15,7 @@ describe('JoinForm', () => {
   async function create(fixedCode: string | null): Promise<void> {
     TestBed.configureTestingModule({
       imports: [JoinForm],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(JoinForm);
@@ -38,7 +38,6 @@ describe('JoinForm', () => {
 
     it('rejects a malformed code without calling the API', async () => {
       typeInto(root, '#join-code', 'ABC10O');
-      typeInto(root, '#join-display-name', 'Grace');
       submit(root);
       await settle(fixture);
 
@@ -47,34 +46,27 @@ describe('JoinForm', () => {
       expect(root.querySelector('#join-code')?.getAttribute('aria-invalid')).toBe('true');
     });
 
-    it('requires a display name', async () => {
-      typeInto(root, '#join-code', 'ABC234');
-      submit(root);
-      await settle(fixture);
-
-      http.expectNone(() => true);
-      expect(text(fixture)).toContain('Enter the name others will see');
+    it('does not ask for a name: you join under your GitHub name', async () => {
+      expect(root.querySelector('#join-display-name')).toBeNull();
+      expect(text(fixture)).toContain('GitHub name');
     });
 
-    it('normalizes the code, joins as a voter, remembers the token, and emits', async () => {
+    it('normalizes the code, joins as a voter, and emits', async () => {
       typeInto(root, '#join-code', '  abc234 ');
-      typeInto(root, '#join-display-name', ' Grace ');
       submit(root);
       await settle(fixture);
 
       const request = http.expectOne('/api/rooms/ABC234/join');
       expect(request.request.method).toBe('POST');
-      expect(request.request.body).toEqual({ displayName: 'Grace', role: 'Voter' });
+      expect(request.request.body).toEqual({ role: 'Voter' });
       request.flush(session);
       await settle(fixture);
 
       expect(joined).toEqual([session]);
-      expect(TestBed.inject(SessionStore).latest()).toEqual(session);
     });
 
     it('can join as an observer with a passphrase', async () => {
       typeInto(root, '#join-code', 'ABC234');
-      typeInto(root, '#join-display-name', 'Grace');
       typeInto(root, '#join-passphrase', 'open sesame');
       click(root, 'input[type="radio"][value="Observer"]');
       submit(root);
@@ -82,7 +74,6 @@ describe('JoinForm', () => {
 
       const request = http.expectOne('/api/rooms/ABC234/join');
       expect(request.request.body).toEqual({
-        displayName: 'Grace',
         role: 'Observer',
         passphrase: 'open sesame',
       });
@@ -91,11 +82,11 @@ describe('JoinForm', () => {
 
     it.each([
       [403, 'Passphrase required or incorrect', 'This room needs its passphrase to join.'],
-      [409, 'Display name already in use', 'Choose a different one.'],
+      [409, 'Room is closed', 'This room is closed and cannot be joined.'],
+      [401, 'Sign in required', 'Sign in with GitHub first.'],
       [404, 'Room not found', 'No room has that code.'],
     ])('shows the server problem for %i and does not emit', async (status, title, detail) => {
       typeInto(root, '#join-code', 'ABC234');
-      typeInto(root, '#join-display-name', 'Grace');
       submit(root);
       await settle(fixture);
 
@@ -112,16 +103,13 @@ describe('JoinForm', () => {
 
     it('clears the previous error when submitting again', async () => {
       typeInto(root, '#join-code', 'ABC234');
-      typeInto(root, '#join-display-name', 'Grace');
       submit(root);
       await settle(fixture);
       http
         .expectOne('/api/rooms/ABC234/join')
-        .flush({ title: 'Display name already in use' }, { status: 409, statusText: 'x' });
+        .flush({ title: 'Room is closed' }, { status: 409, statusText: 'x' });
       await settle(fixture);
       expect(root.querySelector('[role="alert"]')).not.toBeNull();
-
-      typeInto(root, '#join-display-name', 'Grace 2');
       submit(root);
       await settle(fixture);
       expect(root.querySelector('[role="alert"]')).toBeNull();
@@ -138,7 +126,6 @@ describe('JoinForm', () => {
     });
 
     it('joins the fixed room without a code field', async () => {
-      typeInto(root, '#join-display-name', 'Grace');
       submit(root);
       await settle(fixture);
 

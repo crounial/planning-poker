@@ -10,7 +10,8 @@
 //
 // Tests steer it through /__control/* (see below). Accounts: ada (member), amy (admin), nora (not in the
 // organization), pat (invitation pending), bill (billing manager), blake (organization blocks the app),
-// remy (member; the test that removes someone uses this account).
+// remy (member; the test that removes someone uses this account). Any other login that is asked for becomes a
+// member on the spot (display name from `next-user?name=`, or none), so tests can invent as many people as they like.
 import { createHash, createPublicKey, createVerify, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 
@@ -20,6 +21,10 @@ const clientId = process.env.FAKE_GITHUB_CLIENT_ID ?? 'fake-client-id';
 const clientSecret = process.env.FAKE_GITHUB_CLIENT_SECRET ?? 'fake-client-secret';
 const publicKeyPem = process.env.FAKE_GITHUB_PUBLIC_KEY ?? '';
 const installationId = 4242;
+
+// The same login always gets the same GitHub id, on every run, so people the database already knows stay themselves.
+const idFor = (login) =>
+  100_000_000 + (createHash('sha256').update(login).digest().readUInt32BE(0) % 800_000_000);
 
 const seed = () => ({
   ada: { id: 1001, login: 'ada', name: 'Ada Lovelace', membership: 'member', inOrg: true },
@@ -39,6 +44,7 @@ const seed = () => ({
 
 let users = seed();
 let nextUser = 'ada';
+let nextName;
 let codes = new Map();
 let userTokens = new Map();
 let installationTokens = new Map();
@@ -120,6 +126,7 @@ async function handle(req, res) {
   if (path === '/__control/reset' && method === 'POST') {
     users = seed();
     nextUser = 'ada';
+    nextName = undefined;
     codes = new Map();
     userTokens = new Map();
     revokedUserTokens = 0;
@@ -130,6 +137,17 @@ async function handle(req, res) {
   }
   if (path === '/__control/next-user' && method === 'POST') {
     nextUser = url.searchParams.get('login') ?? 'ada';
+    nextName = url.searchParams.get('name') ?? undefined;
+    if (!users[nextUser]) {
+      users[nextUser] = {
+        id: idFor(nextUser),
+        login: nextUser,
+        name: null,
+        membership: 'member',
+        inOrg: true,
+      };
+    }
+    if (nextName !== undefined) users[nextUser].name = nextName;
     return empty(res, 204);
   }
   if (path === '/__control/remove-member' && method === 'POST') {

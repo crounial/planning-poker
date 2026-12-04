@@ -37,6 +37,8 @@ describe('RoundTimer', () => {
     displayName: 'Ada',
     role: 'Facilitator' as const,
     vote: null,
+    login: 'ada',
+    avatarUrl: null,
   };
 
   async function show(overrides: Partial<RoomSnapshot> = {}): Promise<void> {

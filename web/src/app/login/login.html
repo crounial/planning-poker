@@ -4,9 +4,9 @@
     <p class="status" role="status">Checking your session…</p>
   } @else if (!auth.enabled()) {
     <p class="hint">
-      GitHub sign-in is not set up on this server, so there is nothing to sign in to.
+      GitHub sign-in is not set up on this server. Rooms need a sign-in, so they cannot be used
+      until it is.
     </p>
-    <a class="button-link" routerLink="/">Back to start</a>
   } @else if (auth.account(); as account) {
     <p class="hint">You are signed in as {{ account.displayName }}.</p>
     <a class="button-link primary" [href]="destination()">Continue</a>

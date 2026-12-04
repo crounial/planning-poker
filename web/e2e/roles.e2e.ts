@@ -1,28 +1,5 @@
-import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-
-const shotsDir = process.env['E2E_SHOTS_DIR'];
-
-async function shot(page: Page, name: string): Promise<void> {
-  if (shotsDir) {
-    mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: join(shotsDir, `${name}.png`), fullPage: true });
-  }
-}
-
-async function newPerson(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
-  return { context, page: await context.newPage() };
-}
-
-async function dismissToken(page: Page): Promise<void> {
-  const dismiss = page.getByRole('button', { name: 'Dismiss' });
-  if (await dismiss.isVisible()) {
-    await dismiss.click();
-    await expect(page.getByText('Save your access token')).toBeHidden();
-  }
-}
+import { expect, test } from '@playwright/test';
+import { shot, newPerson, signIn } from './support';
 
 test('an observer can watch but cannot vote, reveal, or start a re-vote', async ({ browser }) => {
   const ada = await newPerson(browser);
@@ -30,27 +7,21 @@ test('an observer can watch but cannot vote, reveal, or start a re-vote', async 
   const linus = await newPerson(browser);
 
   try {
-    await ada.page.goto('/');
+    await signIn(ada.page, 'Ada');
     const create = ada.page.locator('app-create-room-form');
     await create.getByLabel('Room name').fill('Sprint 42');
-    await create.getByLabel('Your name').fill('Ada');
     await create.getByRole('button', { name: 'Create room' }).click();
     await expect(ada.page.getByRole('heading', { level: 1, name: 'Sprint 42' })).toBeVisible();
     const code = (await ada.page.locator('.code-large').innerText()).trim();
-    await dismissToken(ada.page);
 
-    await grace.page.goto(`/r/${code}`);
-    await grace.page.getByLabel('Your name').fill('Grace');
+    await signIn(grace.page, 'Grace', `/r/${code}`);
     await grace.page.getByRole('button', { name: 'Join room' }).click();
     await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
-    await dismissToken(grace.page);
 
-    await linus.page.goto(`/r/${code}`);
-    await linus.page.getByLabel('Your name').fill('Linus');
+    await signIn(linus.page, 'Linus', `/r/${code}`);
     await linus.page.getByRole('radio', { name: 'Observer' }).check();
     await linus.page.getByRole('button', { name: 'Join room' }).click();
     await expect(linus.page.getByText('You are Linus (Observer)')).toBeVisible();
-    await dismissToken(linus.page);
     await expect(linus.page.getByText('Live: changes appear here')).toBeVisible();
     await expect(ada.page.locator('.participants')).toContainText('Linus');
 

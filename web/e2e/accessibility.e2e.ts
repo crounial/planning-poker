@@ -1,15 +1,16 @@
 import AxeBuilder from '@axe-core/playwright';
 import { Page, expect, test } from '@playwright/test';
 import {
+  apiSend,
   card,
   closeSettings,
   contrast,
   createRoom,
-  dismissToken,
   joinRoom,
   newPerson,
   openSettings,
   type Scheme,
+  signIn,
 } from './support';
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -35,6 +36,10 @@ for (const scheme of ['light', 'dark'] as const) {
     try {
       await ada.page.goto('/');
       await expect(ada.page.getByRole('heading', { level: 1 })).toBeVisible();
+      await audit(ada.page, 'sign-in page (signed out)');
+
+      await signIn(ada.page, 'Ada');
+      await expect(ada.page.getByRole('button', { name: 'Create room' })).toBeVisible();
       await audit(ada.page, 'landing');
 
       await ada.page.goto('/r/ZZZZZZ');
@@ -42,27 +47,18 @@ for (const scheme of ['light', 'dark'] as const) {
       await audit(ada.page, 'room not found');
 
       const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
-      await audit(ada.page, 'new room with the token notice');
-      await dismissToken(ada.page);
       await audit(ada.page, 'board, voting');
 
-      await grace.page.goto(`/r/${code}`);
+      await signIn(grace.page, 'Grace', `/r/${code}`);
       await expect(grace.page.getByRole('button', { name: 'Join room' })).toBeVisible();
       await audit(grace.page, 'join form');
       await grace.page.getByRole('button', { name: 'Join room' }).click();
-      await expect(grace.page.getByText('Enter the name others will see')).toBeVisible();
-      await audit(grace.page, 'join form with errors');
-      await grace.page.getByLabel('Your name').fill('Grace');
-      await grace.page.getByRole('button', { name: 'Join room' }).click();
       await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
-      await dismissToken(grace.page);
 
-      await linus.page.goto(`/r/${code}`);
-      await linus.page.getByLabel('Your name').fill('Linus');
+      await signIn(linus.page, 'Linus', `/r/${code}`);
       await linus.page.getByLabel('Observer').check();
       await linus.page.getByRole('button', { name: 'Join room' }).click();
       await expect(linus.page.getByText('You are Linus (Observer)')).toBeVisible();
-      await dismissToken(linus.page);
 
       await card(ada.page, '5').click();
       await card(grace.page, '8').click();
@@ -98,8 +94,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await audit(ada.page, 'backlog, Completed tab');
       await ada.page.getByRole('tab', { name: /^All/ }).click();
       for (let i = 3; i <= 30; i++) {
-        const added = await ada.context.request.post(`/api/rooms/${code}/stories`, {
-          data: { title: `Story ${i}` },
+        const added = await apiSend(ada.context, 'POST', `/api/rooms/${code}/stories`, {
+          title: `Story ${i}`,
         });
         expect(added.ok()).toBe(true);
       }
@@ -144,9 +140,7 @@ for (const scheme of ['light', 'dark'] as const) {
     const grace = await newPerson(browser, scheme, phone);
     try {
       const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
-      await dismissToken(ada.page);
       await joinRoom(grace.page, code, 'Grace');
-      await dismissToken(grace.page);
       await card(grace.page, '8').click();
       await audit(ada.page, 'phone, facilitator voting');
       await audit(grace.page, 'phone, voter');

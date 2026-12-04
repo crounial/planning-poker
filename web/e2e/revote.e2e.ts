@@ -1,28 +1,5 @@
-import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-
-const shotsDir = process.env['E2E_SHOTS_DIR'];
-
-async function shot(page: Page, name: string): Promise<void> {
-  if (shotsDir) {
-    mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: join(shotsDir, `${name}.png`), fullPage: true });
-  }
-}
-
-async function newPerson(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
-  return { context, page: await context.newPage() };
-}
-
-async function dismissToken(page: Page): Promise<void> {
-  const dismiss = page.getByRole('button', { name: 'Dismiss' });
-  if (await dismiss.isVisible()) {
-    await dismiss.click();
-    await expect(page.getByText('Save your access token')).toBeHidden();
-  }
-}
+import { Page, expect, test } from '@playwright/test';
+import { shot, newPerson, signIn } from './support';
 
 function card(page: Page, label: string) {
   return page
@@ -37,20 +14,16 @@ test('a re-vote starts a new round and keeps the first estimate off the board un
   const grace = await newPerson(browser);
 
   try {
-    await ada.page.goto('/');
+    await signIn(ada.page, 'Ada');
     const create = ada.page.locator('app-create-room-form');
     await create.getByLabel('Room name').fill('Sprint 42');
-    await create.getByLabel('Your name').fill('Ada');
     await create.getByRole('button', { name: 'Create room' }).click();
     await expect(ada.page.getByRole('heading', { level: 1, name: 'Sprint 42' })).toBeVisible();
     const code = (await ada.page.locator('.code-large').innerText()).trim();
-    await dismissToken(ada.page);
 
-    await grace.page.goto(`/r/${code}`);
-    await grace.page.getByLabel('Your name').fill('Grace');
+    await signIn(grace.page, 'Grace', `/r/${code}`);
     await grace.page.getByRole('button', { name: 'Join room' }).click();
     await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
-    await dismissToken(grace.page);
 
     await card(ada.page, '5').click();
     await card(grace.page, '8').click();

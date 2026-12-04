@@ -1,22 +1,7 @@
-import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-
-const shotsDir = process.env['E2E_SHOTS_DIR'];
-
-async function shot(page: Page, name: string): Promise<void> {
-  if (shotsDir) {
-    mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: join(shotsDir, `${name}.png`), fullPage: true });
-  }
-}
+import { expect, test } from '@playwright/test';
+import { shot, newPerson, signIn } from './support';
 
 /** Each person is a separate browser context: its own cookies, as if on another computer. */
-async function newPerson(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
-  return { context, page: await context.newPage() };
-}
-
 test('two people estimate a story: votes stay hidden until the facilitator reveals', async ({
   browser,
 }) => {
@@ -31,20 +16,16 @@ test('two people estimate a story: votes stay hidden until the facilitator revea
     );
 
     // Ada creates the room.
-    await ada.page.goto('/');
+    await signIn(ada.page, 'Ada');
     const create = ada.page.locator('app-create-room-form');
     await create.getByLabel('Room name').fill('Sprint 42');
-    await create.getByLabel('Your name').fill('Ada');
     await create.getByRole('button', { name: 'Create room' }).click();
     await expect(ada.page.getByRole('heading', { level: 1, name: 'Sprint 42' })).toBeVisible();
     const code = (await ada.page.locator('.code-large').innerText()).trim();
-    await ada.page.getByRole('button', { name: 'Dismiss' }).click();
-    await expect(ada.page.getByText('Save your access token')).toBeHidden();
     await expect(ada.page.getByText('Live: changes appear here')).toBeVisible();
 
     // Grace joins with the code, from another browser.
-    await grace.page.goto(`/r/${code}`);
-    await grace.page.getByLabel('Your name').fill('Grace');
+    await signIn(grace.page, 'Grace', `/r/${code}`);
     await grace.page.getByRole('button', { name: 'Join room' }).click();
     await expect(
       grace.page.locator('app-board').getByRole('heading', { name: 'Story 1' }),
@@ -107,15 +88,13 @@ test('a vote survives a refresh, and stays private to its owner', async ({ brows
   const grace = await newPerson(browser);
 
   try {
-    await ada.page.goto('/');
+    await signIn(ada.page, 'Ada');
     const create = ada.page.locator('app-create-room-form');
     await create.getByLabel('Room name').fill('Refresh test');
-    await create.getByLabel('Your name').fill('Ada');
     await create.getByRole('button', { name: 'Create room' }).click();
     const code = (await ada.page.locator('.code-large').innerText()).trim();
 
-    await grace.page.goto(`/r/${code}`);
-    await grace.page.getByLabel('Your name').fill('Grace');
+    await signIn(grace.page, 'Grace', `/r/${code}`);
     await grace.page.getByRole('button', { name: 'Join room' }).click();
     await expect(
       grace.page.locator('app-board').getByRole('heading', { name: 'Story 1' }),

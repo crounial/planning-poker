@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
-import { card, createRoom, dismissToken, joinRoom, newPerson, shot, type Scheme } from './support';
+import { card, createRoom, joinRoom, newPerson, shot, type Scheme, apiSend } from './support';
 
 const desktop = { width: 1280, height: 900 };
 const phone = { width: 390, height: 844 };
@@ -19,7 +19,7 @@ async function audit(page: Page, where: string): Promise<void> {
 
 async function addStories(context: BrowserContext, code: string, titles: string[]): Promise<void> {
   for (const title of titles) {
-    const response = await context.request.post(`/api/rooms/${code}/stories`, { data: { title } });
+    const response = await apiSend(context, 'POST', `/api/rooms/${code}/stories`, { title });
     expect(response.ok(), `adding ${title}`).toBe(true);
   }
 }
@@ -35,7 +35,6 @@ test('the deck, the controls and the delete confirmation work from the keyboard 
   try {
     const page = ada.page;
     const code = await createRoom(page, 'Keys', 'Ada');
-    await dismissToken(page);
     await addStories(ada.context, code, ['Second story']);
     await expect(page.locator('.story-row')).toHaveCount(2);
 
@@ -119,9 +118,7 @@ test('empty states say what to do, and a page that fails to load can be retried'
   try {
     const page = ada.page;
     const code = await createRoom(page, 'Quiet', 'Ada');
-    await dismissToken(page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
 
     // Skip the only story: nothing is being estimated and nothing is left.
     await page.getByRole('button', { name: 'Skip story' }).click();
@@ -171,11 +168,8 @@ async function richRoom(
   const grace = await newPerson(browser, scheme, desktop);
   const linus = await newPerson(browser, scheme, desktop);
   const code = await createRoom(ada.page, 'Sprint 42 planning', 'Ada');
-  await dismissToken(ada.page);
   await joinRoom(grace.page, code, 'Grace');
-  await dismissToken(grace.page);
   await joinRoom(linus.page, code, 'Linus');
-  await dismissToken(linus.page);
   await addStories(ada.context, code, [
     'Checkout flow redesign',
     'Rate limiting on the public API',

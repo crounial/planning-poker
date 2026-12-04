@@ -22,7 +22,8 @@ import {
 
 /**
  * Client for the rooms API. Requests are same-origin (`/api/...`): the dev server proxies them to the
- * API, so the API's HTTP-only participant cookie is sent automatically. Errors are mapped to `ApiError`.
+ * API, so the HTTP-only GitHub session cookie is sent automatically (and Angular adds the XSRF header to every
+ * unsafe call). Errors are mapped to `ApiError`.
  */
 @Injectable({ providedIn: 'root' })
 export class RoomsApi {
@@ -37,6 +38,17 @@ export class RoomsApi {
   joinRoom(code: string, request: JoinRoomRequest): Observable<ParticipantSession> {
     return this.http
       .post<ParticipantSession>(`/api/rooms/${encodeURIComponent(code)}/join`, request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /**
+   * Takes the facilitator role (no `participantId`, or your own), or hands it to another online player (the
+   * current facilitator only). Answers with your fresh snapshot.
+   */
+  changeFacilitator(code: string, participantId?: string): Observable<RoomSnapshot> {
+    const body = participantId === undefined ? {} : { participantId };
+    return this.http
+      .post<RoomSnapshot>(`/api/rooms/${encodeURIComponent(code)}/facilitator`, body)
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 

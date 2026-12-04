@@ -1,4 +1,10 @@
-import { ParticipantInfo, RevealedResult, RoomSnapshot, StoryInfo } from './models';
+import {
+  FacilitatorActivity,
+  ParticipantInfo,
+  RevealedResult,
+  RoomSnapshot,
+  StoryInfo,
+} from './models';
 
 /** The label of the coffee-break card (the API sends the character itself). */
 export const BREAK_CARD = '\u2615';
@@ -56,4 +62,18 @@ export function formatClock(seconds: number): string {
   const minutes = Math.floor((safe % 3600) / 60);
   const rest = safe % 60;
   return [hours, minutes, rest].map((part) => part.toString().padStart(2, '0')).join(':');
+}
+
+/** One line of the facilitator activity list, without the time. */
+export function activityText(change: FacilitatorActivity): string {
+  switch (change.kind) {
+    case 'Created':
+      return `${change.toName} created the room as the facilitator`;
+    case 'Assigned':
+      return `${change.byName} made ${change.toName} the facilitator`;
+    case 'TookOver':
+      return change.fromName === null
+        ? `${change.toName} took over as the facilitator`
+        : `${change.toName} took over from ${change.fromName}`;
+  }
 }

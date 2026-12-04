@@ -3,20 +3,19 @@ import {
   card,
   closeSettings,
   createRoom,
-  dismissToken,
   joinRoom,
   newPerson,
   openSettings,
   shot,
   type Scheme,
+  signIn,
 } from './support';
 
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 900 };
 
 async function joinObserver(page: Page, code: string, name: string): Promise<void> {
-  await page.goto(`/r/${code}`);
-  await page.getByLabel('Your name').fill(name);
+  await signIn(page, name, `/r/${code}`);
   await page.getByLabel('Observer').check();
   await page.getByRole('button', { name: 'Join room' }).click();
   await expect(page.getByText(`You are ${name} (Observer)`)).toBeVisible();
@@ -28,12 +27,12 @@ test('the room is a card board beside a status sidebar, with playing-card faces'
   const ada = await newPerson(browser, 'light', desktop);
   try {
     await createRoom(ada.page, 'Sprint 42', 'Ada');
-    await dismissToken(ada.page);
     const page = ada.page;
 
     // Header: round avatar and name, with the theme control at the right.
     await expect(page.locator('header .who-name')).toHaveText('Ada');
-    await expect(page.locator('header .avatar')).toHaveText('A');
+    // GitHub's picture (the helpers answer for the avatar host with a made-up one).
+    await expect(page.locator('header img.avatar-photo')).toBeVisible();
     const header = (await page.locator('header').boundingBox())!;
     const theme = (await page.getByRole('group', { name: 'Colour theme' }).boundingBox())!;
     expect(theme.x + theme.width).toBeGreaterThan(header.x + header.width - 80);
@@ -92,11 +91,8 @@ test('the status dots follow who voted, who is waiting and who left', async ({ b
   const linus = await newPerson(browser, 'light', desktop);
   try {
     const code = await createRoom(ada.page, 'Dots', 'Ada');
-    await dismissToken(ada.page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
     await joinObserver(linus.page, code, 'Linus');
-    await dismissToken(linus.page);
 
     const row = (name: string) => ada.page.locator('.participants li', { hasText: name });
     await expect(ada.page.locator('app-room-controls .banner-title')).toHaveText(
@@ -132,11 +128,8 @@ test('buttons follow the role, and the Settings dialog is keyboard friendly', as
   const linus = await newPerson(browser, 'light', desktop);
   try {
     const code = await createRoom(ada.page, 'Roles', 'Ada');
-    await dismissToken(ada.page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
     await joinObserver(linus.page, code, 'Linus');
-    await dismissToken(linus.page);
 
     for (const person of [grace, linus]) {
       for (const name of ['Flip cards', 'Reset timer', 'Skip story']) {
@@ -186,7 +179,6 @@ test('on a phone the page stacks and nothing scrolls sideways', async ({ browser
   const ada = await newPerson(browser, 'light', phone);
   try {
     await createRoom(ada.page, 'Phone', 'Ada');
-    await dismissToken(ada.page);
     const page = ada.page;
     const overflow = () =>
       page.evaluate(
@@ -226,13 +218,9 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
     const mobile = await newPerson(browser, scheme, phone);
     try {
       const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
-      await dismissToken(ada.page);
       await joinRoom(grace.page, code, 'Grace');
-      await dismissToken(grace.page);
       await joinObserver(linus.page, code, 'Linus');
-      await dismissToken(linus.page);
       await joinRoom(mobile.page, code, 'Margaret');
-      await dismissToken(mobile.page);
 
       await card(ada.page, '5').click();
       await card(grace.page, '8').click();

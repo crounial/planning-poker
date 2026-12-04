@@ -2,6 +2,8 @@ import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { HUB_CONNECTION_FACTORY, HubConnectionLike } from './room-hub';
 import {
   DeckChangedEvent,
+  FacilitatorActivity,
+  FacilitatorChangedEvent,
   ParticipantInfo,
   RevealedResult,
   RoomSnapshot,
@@ -20,6 +22,21 @@ interface PresenceChange {
   participantId: string;
   isConnected: boolean;
   at: string;
+}
+
+const ACTIVITY_LENGTH = 10;
+
+/** One sentence for a facilitator change, from the point of view of `you`. */
+export function describeFacilitatorChange(change: FacilitatorActivity, you: string): string {
+  if (change.toParticipantId === you) {
+    return change.kind === 'Assigned'
+      ? `${change.byName} made you the facilitator`
+      : 'You are now the facilitator';
+  }
+  if (change.kind === 'Assigned') {
+    return `${change.byName} made ${change.toName} the facilitator`;
+  }
+  return `${change.toName} is now the facilitator`;
 }
 
 function byJoinOrder(a: ParticipantInfo, b: ParticipantInfo): number {
@@ -42,6 +59,7 @@ export class RoomLive implements OnDestroy {
   private readonly connectionStatus = signal<LiveStatus>('idle');
   private readonly note = signal('');
   private readonly revision = signal(0);
+  private readonly accessRemoved = signal(false);
 
   private connection: HubConnectionLike | null = null;
   private code: string | null = null;
@@ -56,6 +74,8 @@ export class RoomLive implements OnDestroy {
    * not in the snapshot, so a view that pages them reloads when this changes.
    */
   readonly storiesRevision = this.revision.asReadonly();
+  /** True once the server told us this account lost access to the room (for example it left the organization). */
+  readonly revoked = this.accessRemoved.asReadonly();
 
   /** Connects for `code`, seeded with `initial`. Does nothing if that room is already connected. */
   start(code: string, initial: RoomSnapshot): void {
@@ -64,6 +84,7 @@ export class RoomLive implements OnDestroy {
     }
     this.stop();
     this.code = code;
+    this.accessRemoved.set(false);
     this.state.set(initial);
     this.open(code);
   }
@@ -232,6 +253,57 @@ export class RoomLive implements OnDestroy {
     );
   }
 
+  /**
+   * Applies a facilitator change (from the hub): the old facilitator becomes a voter, the new one the facilitator,
+   * and the activity list gets the new line. A change that was already applied (older revision) is ignored.
+   */
+  applyFacilitatorChanged(event: FacilitatorChangedEvent): void {
+    const snapshot = this.state();
+    if (snapshot === null || event.revision <= snapshot.facilitatorRevision) {
+      return;
+    }
+    const { change } = event;
+    const mine = snapshot.you.participantId;
+    this.state.set({
+      ...snapshot,
+      you:
+        mine === change.toParticipantId
+          ? { ...snapshot.you, role: 'Facilitator' }
+          : snapshot.you.role === 'Facilitator'
+            ? { ...snapshot.you, role: 'Voter' }
+            : snapshot.you,
+      participants: snapshot.participants.map((person) =>
+        person.id === change.toParticipantId
+          ? { ...person, role: 'Facilitator' }
+          : person.role === 'Facilitator'
+            ? { ...person, role: 'Voter' }
+            : person,
+      ),
+      facilitatorActivity: [change, ...snapshot.facilitatorActivity].slice(0, ACTIVITY_LENGTH),
+      facilitatorRevision: event.revision,
+    });
+    this.note.set(describeFacilitatorChange(change, mine));
+  }
+
+  /** Replaces the state with a fresh snapshot of this participant (the answer of a facilitator change). */
+  applySnapshot(fresh: RoomSnapshot): void {
+    const snapshot = this.state();
+    if (
+      snapshot === null ||
+      fresh.room.code !== snapshot.room.code ||
+      fresh.facilitatorRevision < snapshot.facilitatorRevision
+    ) {
+      return;
+    }
+    this.state.set(fresh);
+    if (fresh.facilitatorRevision > snapshot.facilitatorRevision) {
+      const latest = fresh.facilitatorActivity[0];
+      if (latest) {
+        this.note.set(describeFacilitatorChange(latest, fresh.you.participantId));
+      }
+    }
+  }
+
   /** Marks the room closed (from the hub or from the close call's own response). */
   applyRoomClosed(change: RoomClosedEvent): void {
     const snapshot = this.state();
@@ -338,6 +410,19 @@ export class RoomLive implements OnDestroy {
     connection.on('timerExpired', (...args) => {
       if (typeof args[0] === 'object' && args[0] !== null) {
         this.applyTimerChanged(args[0] as TimerChangedEvent, true);
+      }
+    });
+    connection.on('facilitatorChanged', (...args) => {
+      if (typeof args[0] === 'object' && args[0] !== null) {
+        this.applyFacilitatorChanged(args[0] as FacilitatorChangedEvent);
+      }
+    });
+    connection.on('accessRevoked', () => {
+      if (current()) {
+        this.accessRemoved.set(true);
+        this.connectionStatus.set('offline');
+        this.connection = null;
+        connection.stop().catch(() => undefined);
       }
     });
     connection.on('roomClosed', (...args) => {

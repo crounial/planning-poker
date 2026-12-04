@@ -7,13 +7,13 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { AuthService } from '../auth/auth.service';
 import { ApiError, toApiError } from '../rooms/api-error';
 import { customDeckProblem, parseCustomDeck } from '../rooms/custom-deck';
 import { CreateRoomRequest, DeckKind } from '../rooms/models';
 import { RoomsApi } from '../rooms/rooms-api';
-import { SessionStore } from '../rooms/session-store';
 
 function notBlank(control: AbstractControl<string>): ValidationErrors | null {
   return control.value.trim().length === 0 ? { required: true } : null;
@@ -21,19 +21,18 @@ function notBlank(control: AbstractControl<string>): ValidationErrors | null {
 
 @Component({
   selector: 'app-create-room-form',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, RouterLink],
   templateUrl: './create-room-form.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CreateRoomForm {
   private readonly api = inject(RoomsApi);
+  protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);
-  private readonly session = inject(SessionStore);
   private readonly fb = inject(NonNullableFormBuilder);
 
   protected readonly form = this.fb.group({
     name: ['', [notBlank, Validators.maxLength(100)]],
-    displayName: ['', [notBlank, Validators.maxLength(50)]],
     deckKind: this.fb.control<DeckKind>('Fibonacci'),
     customDeck: [''],
     passphrase: ['', [Validators.minLength(4), Validators.maxLength(100)]],
@@ -47,7 +46,7 @@ export class CreateRoomForm {
   protected readonly customDeckAttempted = signal(false);
   protected readonly customDeckMessage = signal<string | null>(null);
 
-  protected invalid(name: 'name' | 'displayName' | 'passphrase'): boolean {
+  protected invalid(name: 'name' | 'passphrase'): boolean {
     const control = this.form.controls[name];
     return control.invalid && control.touched;
   }
@@ -69,7 +68,6 @@ export class CreateRoomForm {
     const value = this.form.getRawValue();
     const request: CreateRoomRequest = {
       name: value.name.trim(),
-      displayName: value.displayName.trim(),
       deckKind: value.deckKind,
       ...(custom ? { customDeck: cards } : {}),
       ...(value.passphrase ? { passphrase: value.passphrase } : {}),
@@ -78,7 +76,6 @@ export class CreateRoomForm {
     this.submitting.set(true);
     try {
       const session = await firstValueFrom(this.api.createRoom(request));
-      this.session.remember(session);
       await this.router.navigate(['/r', session.code]);
     } catch (error) {
       this.error.set(toApiError(error));

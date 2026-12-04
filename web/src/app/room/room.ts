@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  DestroyRef,
   computed,
   effect,
   inject,
@@ -10,33 +9,42 @@ import {
   untracked,
 } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { Observable, catchError, map, of } from 'rxjs';
 import { Board } from '../board/board';
 import { Players } from '../players/players';
 import { RoomControls } from '../room-controls/room-controls';
 import { SettingsDialog } from '../settings-dialog/settings-dialog';
 import { StoryList } from '../story-list/story-list';
-import { HeaderIdentity } from '../identity';
+import { AuthService, NOT_AN_ORG_MEMBER, loginUrl } from '../auth/auth.service';
 import { JoinForm } from '../join-form/join-form';
 import { ApiError } from '../rooms/api-error';
-import { RoomSnapshot } from '../rooms/models';
+import { ROOM_ARCHIVED, RoomSnapshot } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi, normalizeCode } from '../rooms/rooms-api';
-import { SessionStore } from '../rooms/session-store';
 
 type RoomState =
   | { kind: 'ready'; snapshot: RoomSnapshot }
+  | { kind: 'signed-out' }
   | { kind: 'needs-join' }
   | { kind: 'not-found' }
+  | { kind: 'archived' }
+  | { kind: 'removed' }
   | { kind: 'failed'; error: ApiError };
 
 function toState(error: ApiError): RoomState {
   switch (error.status) {
     case 401:
-      return { kind: 'needs-join' };
+      return { kind: 'signed-out' };
+    case 403:
+      // Signed in but not in this room yet (join form), unless the account was removed from the organization.
+      return error.type === NOT_AN_ORG_MEMBER ? { kind: 'removed' } : { kind: 'needs-join' };
     case 404:
       return { kind: 'not-found' };
+    case 410:
+      return error.type === ROOM_ARCHIVED || error.type === null
+        ? { kind: 'archived' }
+        : { kind: 'failed', error };
     default:
       return { kind: 'failed', error };
   }
@@ -51,7 +59,8 @@ function toState(error: ApiError): RoomState {
 })
 export class RoomPage {
   private readonly api = inject(RoomsApi);
-  private readonly sessionStore = inject(SessionStore);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
   protected readonly live = inject(RoomLive);
 
   /** Bound from the `/r/:code` route parameter. */
@@ -79,25 +88,19 @@ export class RoomPage {
       : current.snapshot;
   });
 
-  protected readonly issued = computed(() => {
-    const session = this.sessionStore.latest();
-    return session !== null && session.code === this.normalizedCode() ? session : null;
-  });
+  /** Where the sign-in page sends you back to. */
+  protected readonly signInHref = computed(() => loginUrl(`/r/${this.normalizedCode()}`));
 
   protected readonly feedback = signal<string | null>(null);
   protected readonly settingsOpen = signal(false);
 
   constructor() {
-    // Tell the app header who you are while a room is showing.
-    const identity = inject(HeaderIdentity);
-    inject(DestroyRef).onDestroy(() => identity.you.set(null));
+    // The account lost its place in the organization: the room closes for it, and the denial page says why.
     effect(() => {
-      const snapshot = this.view();
-      identity.you.set(
-        snapshot === null
-          ? null
-          : { displayName: snapshot.you.displayName, role: snapshot.you.role },
-      );
+      const removed = this.state()?.kind === 'removed' || this.live.revoked();
+      if (removed) {
+        untracked(() => void this.leaveForAccessDenied());
+      }
     });
 
     // Go live once the room has loaded; drop the connection when it is not showing a room.
@@ -130,10 +133,6 @@ export class RoomPage {
     this.live.reconnect();
   }
 
-  protected dismissToken(): void {
-    this.sessionStore.dismiss();
-  }
-
   protected async copy(text: string, message: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -156,6 +155,13 @@ export class RoomPage {
       case 'Custom':
         return 'Custom';
     }
+  }
+
+  private async leaveForAccessDenied(): Promise<void> {
+    this.live.stop();
+    // Ask the server again so the header and the guards agree with it, then show the reason.
+    await this.auth.load(true);
+    await this.router.navigate(['/access-denied'], { queryParams: { reason: 'not-member' } });
   }
 
   private load(code: string): Observable<RoomState> {

@@ -34,7 +34,6 @@ describe('Landing', () => {
     ) as HTMLElement;
 
     typeInto(joinForm, '#join-code', 'abc234');
-    typeInto(joinForm, '#join-display-name', 'Grace');
     submit(joinForm);
     await settle(fixture);
     http.expectOne('/api/rooms/ABC234/join').flush(session);

@@ -21,20 +21,54 @@ describe('RoomsApi', () => {
   afterEach(() => http.verify());
 
   it('creates a room with POST /api/rooms', async () => {
-    const result = firstValueFrom(
-      api.createRoom({ name: 'Sprint', displayName: 'Ada', deckKind: 'Fibonacci' }),
-    );
+    const result = firstValueFrom(api.createRoom({ name: 'Sprint', deckKind: 'Fibonacci' }));
 
     const request = http.expectOne('/api/rooms');
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({
       name: 'Sprint',
-      displayName: 'Ada',
       deckKind: 'Fibonacci',
     });
     request.flush(session);
 
     expect(await result).toEqual(session);
+  });
+
+  it('takes over as facilitator with an empty POST body', async () => {
+    const result = firstValueFrom(api.changeFacilitator('ABC234'));
+
+    const request = http.expectOne('/api/rooms/ABC234/facilitator');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({});
+    request.flush(snapshot);
+
+    expect(await result).toEqual(snapshot);
+  });
+
+  it('assigns the facilitator role to another participant', async () => {
+    const result = firstValueFrom(api.changeFacilitator('ABC234', 'p-2'));
+
+    const request = http.expectOne('/api/rooms/ABC234/facilitator');
+    expect(request.request.body).toEqual({ participantId: 'p-2' });
+    request.flush(snapshot);
+
+    expect(await result).toEqual(snapshot);
+  });
+
+  it('keeps the problem type of a failed call', async () => {
+    const result = firstValueFrom(api.changeFacilitator('ABC234'));
+
+    http
+      .expectOne('/api/rooms/ABC234/facilitator')
+      .flush(
+        { type: 'urn:planning-poker:room-archived', title: 'Gone' },
+        { status: 410, statusText: 'Gone' },
+      );
+
+    await expect(result).rejects.toMatchObject({
+      status: 410,
+      type: 'urn:planning-poker:room-archived',
+    });
   });
 
   it('casts a vote with POST /api/rooms/{code}/votes', async () => {
@@ -180,14 +214,11 @@ describe('RoomsApi', () => {
   });
 
   it('joins with POST /api/rooms/{code}/join', async () => {
-    const result = firstValueFrom(
-      api.joinRoom('ABC234', { displayName: 'Grace', role: 'Observer', passphrase: 'pw' }),
-    );
+    const result = firstValueFrom(api.joinRoom('ABC234', { role: 'Observer', passphrase: 'pw' }));
 
     const request = http.expectOne('/api/rooms/ABC234/join');
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({
-      displayName: 'Grace',
       role: 'Observer',
       passphrase: 'pw',
     });
@@ -214,7 +245,7 @@ describe('RoomsApi', () => {
   });
 
   it('turns problem responses into ApiError', async () => {
-    const result = firstValueFrom(api.joinRoom('ABC234', { displayName: 'Grace', role: 'Voter' }));
+    const result = firstValueFrom(api.joinRoom('ABC234', { role: 'Voter' }));
 
     http
       .expectOne('/api/rooms/ABC234/join')

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { card, createRoom, dismissToken, joinRoom, newPerson, shot } from './support';
+import { card, createRoom, joinRoom, newPerson, shot, signIn } from './support';
 
 const DARK_BACKGROUND = 'rgb(20, 22, 29)';
 const LIGHT_BACKGROUND = 'rgb(246, 247, 251)';
@@ -112,14 +112,12 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(html(ada.page)).toHaveAttribute('data-theme', scheme);
       await shot(ada.page, `theme-${scheme}-1-landing`);
 
-      await ada.page.goto('/r/ZZZZZZ');
+      await signIn(ada.page, 'Ada', '/r/ZZZZZZ');
       await expect(ada.page.getByText('Room not found')).toBeVisible();
       await shot(ada.page, `theme-${scheme}-2-not-found`);
 
       const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
-      await dismissToken(ada.page);
       await joinRoom(grace.page, code, 'Grace');
-      await dismissToken(grace.page);
 
       await card(ada.page, '5').click();
       await card(grace.page, '8').click();

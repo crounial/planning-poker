@@ -15,7 +15,14 @@ describe('RoomHistory', () => {
 
   const ada: RoomSnapshot = {
     ...snapshot,
-    you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+    you: {
+      participantId: 'p-1',
+      displayName: 'Ada',
+      role: 'Facilitator',
+      vote: null,
+      login: null,
+      avatarUrl: null,
+    },
     participants: [
       { ...person('p-1', 'Ada', true), role: 'Facilitator' },
       person('p-2', 'Grace', true),
@@ -70,6 +77,7 @@ describe('RoomHistory', () => {
                 role: 'Facilitator',
                 card: 'S',
                 submittedAt: snapshot.room.createdAt,
+                login: null,
               },
               {
                 participantId: 'p-2',
@@ -77,6 +85,7 @@ describe('RoomHistory', () => {
                 role: 'Voter',
                 card: 'L',
                 submittedAt: snapshot.room.createdAt,
+                login: null,
               },
             ],
           },
@@ -102,6 +111,7 @@ describe('RoomHistory', () => {
                 role: 'Facilitator',
                 card: 'M',
                 submittedAt: snapshot.room.createdAt,
+                login: null,
               },
               {
                 participantId: 'p-2',
@@ -109,12 +119,14 @@ describe('RoomHistory', () => {
                 role: 'Voter',
                 card: 'M',
                 submittedAt: snapshot.room.createdAt,
+                login: null,
               },
             ],
           },
         ],
       },
     ],
+    facilitatorChanges: [],
   };
 
   const hiddenRound: HistoryPayload = {
@@ -140,12 +152,14 @@ describe('RoomHistory', () => {
                 role: 'Facilitator',
                 card: null,
                 submittedAt: snapshot.room.createdAt,
+                login: null,
               },
             ],
           },
         ],
       },
     ],
+    facilitatorChanges: [],
   };
 
   async function show(

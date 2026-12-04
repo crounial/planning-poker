@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { BrowserContext, Page, expect, test } from '@playwright/test';
-import { card, createRoom, dismissToken, joinRoom, newPerson, shot, type Scheme } from './support';
+import { card, createRoom, joinRoom, newPerson, shot, type Scheme, apiSend } from './support';
 
 const desktop = { width: 1280, height: 900 };
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -24,7 +24,7 @@ async function audit(page: Page, where: string): Promise<void> {
 /** Adds stories through the API, as the facilitator's browser would (it shares the session cookie). */
 async function addStories(context: BrowserContext, code: string, titles: string[]): Promise<void> {
   for (const title of titles) {
-    const response = await context.request.post(`/api/rooms/${code}/stories`, { data: { title } });
+    const response = await apiSend(context, 'POST', `/api/rooms/${code}/stories`, { title });
     expect(response.ok(), `adding ${title}`).toBe(true);
   }
 }
@@ -59,9 +59,7 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
     const grace = await newPerson(browser, scheme, desktop);
     try {
       const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
-      await dismissToken(ada.page);
       await joinRoom(grace.page, code, 'Grace');
-      await dismissToken(grace.page);
       const page = ada.page;
       const clear = page.getByRole('button', { name: 'Clear votes' });
 
@@ -133,9 +131,7 @@ test('a story with no votes can be deleted after a confirmation, and one with vo
   const grace = await newPerson(browser, 'light', desktop);
   try {
     const code = await createRoom(ada.page, 'Cleanup', 'Ada');
-    await dismissToken(ada.page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
     const page = ada.page;
     await addStories(ada.context, code, ['Typo story', 'Keeper', 'Third']);
     await expect.poll(() => titles(page)).toEqual(['Story 1', 'Typo story', 'Keeper', 'Third']);
@@ -195,9 +191,7 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
     const grace = await newPerson(browser, scheme, desktop);
     try {
       const code = await createRoom(ada.page, 'Big backlog', 'Ada');
-      await dismissToken(ada.page);
       await joinRoom(grace.page, code, 'Grace');
-      await dismissToken(grace.page);
       const page = ada.page;
 
       // 70 stories to skip, plus 3 still to do (and Story 1 on the board).
@@ -209,7 +203,9 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
       const stories = await allStories(ada.context, code);
       expect(stories).toHaveLength(74);
       for (const story of stories.slice(1, 71)) {
-        const response = await ada.context.request.post(
+        const response = await apiSend(
+          ada.context,
+          'POST',
           `/api/rooms/${code}/stories/${story.id}/skip`,
         );
         expect(response.ok(), `skipping ${story.title}`).toBe(true);

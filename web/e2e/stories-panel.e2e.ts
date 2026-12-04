@@ -1,5 +1,5 @@
 import { BrowserContext, Locator, Page, expect, test } from '@playwright/test';
-import { card, createRoom, dismissToken, joinRoom, newPerson, shot, type Scheme } from './support';
+import { card, createRoom, joinRoom, newPerson, shot, type Scheme, apiSend } from './support';
 
 const desktop = { width: 1280, height: 900 };
 const phone = { width: 390, height: 844 };
@@ -7,7 +7,7 @@ const phone = { width: 390, height: 844 };
 /** Adds stories through the API, as the facilitator's browser would (it shares the session cookie). */
 async function addStories(context: BrowserContext, code: string, titles: string[]): Promise<void> {
   for (const title of titles) {
-    const response = await context.request.post(`/api/rooms/${code}/stories`, { data: { title } });
+    const response = await apiSend(context, 'POST', `/api/rooms/${code}/stories`, { title });
     expect(response.ok(), `adding ${title}`).toBe(true);
   }
 }
@@ -48,9 +48,7 @@ test('tabs, the New and Edit dialogs, and what a voter sees', async ({ browser }
   const grace = await newPerson(browser, 'light', desktop);
   try {
     const code = await createRoom(ada.page, 'Backlog', 'Ada');
-    await dismissToken(ada.page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
     const page = ada.page;
 
     await expect(tab(page, 'Active')).toContainText('1');
@@ -135,9 +133,7 @@ test('stories reorder by dragging, with the Move buttons, and from the keyboard'
   const grace = await newPerson(browser, 'light', desktop);
   try {
     const code = await createRoom(ada.page, 'Reorder', 'Ada');
-    await dismissToken(ada.page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
     await addStories(ada.context, code, ['Alpha', 'Bravo', 'Charlie']);
     const page = ada.page;
     await expect(rows(page)).toHaveCount(4);
@@ -202,9 +198,7 @@ test('a 30-story backlog scrolls without rendering every row, and reordering sti
   const grace = await newPerson(browser, 'light', desktop);
   try {
     const code = await createRoom(ada.page, 'Big backlog', 'Ada');
-    await dismissToken(ada.page);
     await joinRoom(grace.page, code, 'Grace');
-    await dismissToken(grace.page);
     // Story 1 exists already, so 29 more make 30.
     await addStories(
       ada.context,
@@ -305,7 +299,6 @@ test('on a phone the stories panel fits, and the dialog does too', async ({ brow
   const ada = await newPerson(browser, 'light', phone);
   try {
     const code = await createRoom(ada.page, 'Phone backlog', 'Ada');
-    await dismissToken(ada.page);
     await addStories(ada.context, code, ['A fairly long story title that cannot fit on one line']);
     const page = ada.page;
     await expect(rows(page)).toHaveCount(2);
@@ -336,11 +329,8 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
     const mobile = await newPerson(browser, scheme, phone);
     try {
       const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
-      await dismissToken(ada.page);
       await joinRoom(grace.page, code, 'Grace');
-      await dismissToken(grace.page);
       await joinRoom(mobile.page, code, 'Margaret');
-      await dismissToken(mobile.page);
       const page = ada.page;
 
       await addStories(ada.context, code, [

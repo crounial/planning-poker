@@ -8,6 +8,8 @@ export class ApiError extends Error {
     readonly detail: string | null,
     /** Validation messages, flattened. Empty unless the API sent an `errors` object. */
     readonly messages: string[] = [],
+    /** The problem `type` URN when the API sent one (for example not-an-org-member). */
+    readonly type: string | null = null,
   ) {
     super(detail ?? title);
     this.name = 'ApiError';
@@ -23,6 +25,7 @@ export class ApiError extends Error {
 }
 
 interface ProblemBody {
+  type?: unknown;
   title?: unknown;
   detail?: unknown;
   errors?: unknown;
@@ -45,7 +48,8 @@ export function toApiError(error: unknown): ApiError {
     const body: ProblemBody = typeof error.error === 'object' && error.error ? error.error : {};
     const title = typeof body.title === 'string' ? body.title : fallbackTitle(error.status);
     const detail = typeof body.detail === 'string' ? body.detail : null;
-    return new ApiError(error.status, title, detail, flattenErrors(body.errors));
+    const type = typeof body.type === 'string' ? body.type : null;
+    return new ApiError(error.status, title, detail, flattenErrors(body.errors), type);
   }
 
   return new ApiError(-1, 'Something went wrong', 'An unexpected error occurred.');

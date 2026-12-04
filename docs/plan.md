@@ -121,7 +121,7 @@ Connection strings and the SQL Server `sa` password live in .NET user secrets (d
 
 Suggested HTTP and hub surface (names can move slightly during implementation):
 
-- `POST /api/rooms` — create room, returns code + facilitator token
+- `POST /api/rooms` — create room (needs a GitHub sign-in), returns the code
 - `POST /api/rooms/{code}/join` — join as voter or observer
 - `GET /api/rooms/{code}` — current snapshot (authorized participant)
 - `POST /api/rooms/{code}/stories`, vote, reveal, revote, timer, export
@@ -188,6 +188,8 @@ Secrets: `dotnet user-secrets` on the API project for Windows dev; environment v
 ---
 
 ## 8. Auth options
+
+> **Update (G2/G3):** the anonymous display-name and facilitator-token design below was replaced by GitHub sign-in; see decision 4 in section 11 and `docs/github-plan.md`. The text is kept as the history of the original plan.
 
 | Option | What it gives | Cost / complexity | When |
 | --- | --- | --- | --- |
@@ -387,7 +389,7 @@ Decisions 1, 3, and 9 are already decided by crowndog. Please confirm or overrid
 1. **.NET line — decided by crowndog:** .NET **10.0.15 LTS** (SDK **10.0.404**), not the current STS line. Official EOL is 14 November 2028.
 2. **Front end:** **Angular 22.3.2** on **Node.js 26.14.0 LTS**, Vitest as the unit runner (CLI default).
 3. **Database — decided by crowndog:** **Azure SQL Database** in production, **EF Core SQL Server provider 10.0.15**, local **SQL Server 2025 CU11** in Docker (LocalDB allowed on Windows for interactive dev), tests via **Testcontainers.MsSql**.
-4. **Auth for v1:** **Anonymous display-name rooms** with a facilitator token and optional passphrase. Entra ID / Microsoft accounts later. Nullable `UserId` reserved on `Participant`.
+4. **Auth:** ~~Anonymous display-name rooms with a facilitator token~~ **replaced (crowndog, 4 December 2026, built in chunks G1 to G3):** members of one GitHub organization sign in with GitHub (a private GitHub App; no accounts of our own). A person *is* their participant (`Participant.UserId`, one per room), rooms have a creator (`CreatedByUserId`), and the facilitator role can move (take over, or hand to an online player) with a recorded history. There are no participant tokens. Rooms from before this change are kept and read as archived. See `docs/github-plan.md` and the README.
 5. **Story import:** **Not in v1.** Manual story list only. No Jira or Azure DevOps integration until a later approval. CSV import only if requested as a small follow-up.
 6. **Real time:** **SignalR** in-process on a single app instance. No Azure SignalR Service in v1.
 7. **Hosting:** **Azure App Service Linux B1 + Azure SQL Database Basic**, estimated **about $17/month** plus any extra backup/egress (East US list prices, see section 9). Use the official Azure SQL free offer only for early/dev cloud trials (no SLA, auto-pause and monthly caps). No deploy until you ask.

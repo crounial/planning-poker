@@ -1,7 +1,7 @@
 # GitHub sign-in and GitHub-issue stories: plan
 
-Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunk G1 is built and pushed (see "G1 status"
-under section 11); G2 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
+Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, and G2 with G3 (pushed together), are built
+and pushed (see "G1 status" and "G2/G3 status" under section 11); G4 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
 same day after crowndog's review of `fc7163c`** (see the next section).
 
 The request, verbatim from crowndog:
@@ -981,6 +981,32 @@ moved from G8 to G7.
 - *Tests added:* xUnit (see the report for counts), Vitest, Playwright (a fake GitHub in Node with a per-run RSA key,
   14 specs including axe in both themes). Nothing in any test reaches github.com.
 
+
+**G2/G3 status (done, pushed together as two fast-forward commits).** Built as scoped, with these differences:
+- *Combined:* G2 and G3 went to `main` in one push (server and xUnit first, then UI, e2e and docs), because the
+  server change removes the token endpoints the old UI used, so G2 alone would have left `main` with a broken UI.
+- *Migration:* `AddIdentityToRooms` (after `AddUsers`). It adds `Rooms.CreatedByUserId`, `Participants.UserId`,
+  the `FacilitatorChanges` table and two filtered unique indexes (`(RoomId, UserId)` where `UserId` is not null,
+  and one facilitator per room), and drops `TokenHash`. Legacy rooms keep all their data and read as archived
+  (no creator, participants without a user); `Down` restores a `TokenHash` column (a SHA-256 of the id, which
+  matches no real token) and the old unique display-name index. A migration test with legacy rows covers both ways.
+- *Deviations:* the facilitator rate limit (1 change per 3 seconds per person) is a small in-memory limiter, not
+  the ASP.NET rate limiter (it must release the turn when a change is refused); the unique display-name index is
+  dropped (two people may share a name; the snapshot carries `login` and the UI shows `@login` for duplicates);
+  `facilitatorChanged` nests the change as `{ revision, change }` instead of a flat object, and the revision is
+  the number of `FacilitatorChange` rows; a repeat join answers `200` (resume) instead of the old `409`
+  duplicate-name; rooms do not work without GitHub settings, so local development needs the fake GitHub or the
+  real app; the header identity block is gone (the account chip shows who you are); the landing and room routes are
+  behind the sign-in guard; the avatar component only loads pictures from `avatars.githubusercontent.com`.
+- *Added:* an anti-forgery check on every unsafe `/api` call (the double-submit cookie G1 introduced for logout);
+  the accessible name of "Make facilitator" is the visible text plus the person's name (axe's label-in-name rule);
+  the fake GitHub creates unknown logins on demand and fixes their ids per login; every Playwright browser refuses
+  non-local requests and fails its test when one is attempted.
+- *Hub revocation (deferred from G1):* `accessRevoked` is sent to the person's connections, which are closed after
+  300 ms; both the periodic check and a refused sign-in of a known user trigger it.
+- *Tests:* see the push report for counts. xUnit: facilitator matrix (take over, assign, concurrent, rate limit,
+  index backstop, push, history, exports), hub revocation, legacy migration, CSRF on every unsafe route; Vitest for
+  each changed component; Playwright: the whole suite on the new helpers plus the facilitator specs and axe.
 
 **G2. Identity replaces tokens in rooms; movable facilitator (server)**
 - Scope: `Room.CreatedByUserId`, `Participant.UserId`, unique `(RoomId, UserId)`; create, join and resume by

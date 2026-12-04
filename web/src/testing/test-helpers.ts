@@ -1,4 +1,6 @@
-import { ComponentFixture } from '@angular/core/testing';
+import { HttpTestingController } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { AuthService } from '../app/auth/auth.service';
 import {
   ParticipantInfo,
   ParticipantSession,
@@ -52,7 +54,6 @@ export const session: ParticipantSession = {
   participantId: 'p-1',
   displayName: 'Ada',
   role: 'Facilitator',
-  token: 'token-value-123',
 };
 
 export const snapshot: RoomSnapshot = {
@@ -68,7 +69,14 @@ export const snapshot: RoomSnapshot = {
     closedAt: null,
     cards: ['S', 'M', 'L'],
   },
-  you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
+  you: {
+    participantId: 'p-2',
+    displayName: 'Grace',
+    role: 'Voter',
+    vote: null,
+    login: 'grace',
+    avatarUrl: null,
+  },
   participants: [
     {
       id: 'p-1',
@@ -78,6 +86,8 @@ export const snapshot: RoomSnapshot = {
       joinedAt: '2026-12-04T03:00:00+00:00',
       hasVoted: false,
       voteLatencySeconds: null,
+      login: 'ada',
+      avatarUrl: null,
     },
     {
       id: 'p-2',
@@ -87,6 +97,8 @@ export const snapshot: RoomSnapshot = {
       joinedAt: '2026-12-04T03:01:00+00:00',
       hasVoted: false,
       voteLatencySeconds: null,
+      login: 'grace',
+      avatarUrl: null,
     },
   ],
   stories: [
@@ -112,6 +124,19 @@ export const snapshot: RoomSnapshot = {
     endsAt: null,
     serverNow: '2026-12-04T03:00:00+00:00',
   },
+  facilitatorActivity: [
+    {
+      kind: 'Created',
+      at: '2026-12-04T03:00:00+00:00',
+      fromParticipantId: null,
+      fromName: null,
+      toParticipantId: 'p-1',
+      toName: 'Ada',
+      byParticipantId: 'p-1',
+      byName: 'Ada',
+    },
+  ],
+  facilitatorRevision: 1,
 };
 
 /** Lets pending promise continuations and macrotasks run (a request's response, a resource reload). */
@@ -225,7 +250,29 @@ export function person(
     joinedAt,
     hasVoted: false,
     voteLatencySeconds: null,
+    login: displayName.toLowerCase(),
+    avatarUrl: null,
   };
+}
+
+/** Answers the app's first `/api/auth/me` as a signed-in member, so route guards let a test through. */
+export async function signInForTest(): Promise<void> {
+  const http = TestBed.inject(HttpTestingController);
+  const pending = TestBed.inject(AuthService).load();
+  http.expectOne('/api/auth/me').flush({
+    enabled: true,
+    organization: 'fake-org',
+    signedIn: true,
+    sessionEnded: false,
+    account: {
+      id: 'u-1',
+      login: 'grace',
+      name: 'Grace',
+      displayName: 'Grace',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/1002?v=4',
+    },
+  });
+  await pending;
 }
 
 /** Tab counts for a list of stories the way the server works them out (for building snapshots in tests). */

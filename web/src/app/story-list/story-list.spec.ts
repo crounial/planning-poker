@@ -29,7 +29,14 @@ describe('StoryList', () => {
 
   const ada: RoomSnapshot = {
     ...snapshot,
-    you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+    you: {
+      participantId: 'p-1',
+      displayName: 'Ada',
+      role: 'Facilitator',
+      vote: null,
+      login: null,
+      avatarUrl: null,
+    },
     participants: [
       { ...person('p-1', 'Ada', true), role: 'Facilitator' },
       person('p-2', 'Grace', true),
@@ -235,7 +242,14 @@ describe('StoryList', () => {
       stories: [],
       currentStoryId: null,
       storyCounts: { active: 0, completed: 3, all: 3 },
-      you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
+      you: {
+        participantId: 'p-2',
+        displayName: 'Grace',
+        role: 'Voter',
+        vote: null,
+        login: null,
+        avatarUrl: null,
+      },
     });
     expect(text(fixture)).toContain('Nothing left to estimate.');
     expect(text(fixture)).not.toContain('Add a story');
@@ -464,7 +478,14 @@ describe('StoryList', () => {
 
   it('hides facilitator controls from a voter but keeps the tabs and the rows', async () => {
     await show({
-      you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
+      you: {
+        participantId: 'p-2',
+        displayName: 'Grace',
+        role: 'Voter',
+        vote: null,
+        login: null,
+        avatarUrl: null,
+      },
     });
 
     expect(root.querySelector('dialog')).toBeNull();
@@ -476,6 +497,28 @@ describe('StoryList', () => {
     expect(rowTitles()).toEqual(['Story 1', 'Login page']);
     expect(text(fixture)).toContain('Current');
     expect(root.querySelectorAll('[role="tab"]')).toHaveLength(3);
+  });
+
+  it('closes the open dialog, with a message, when the facilitator role is taken over', async () => {
+    await show();
+    button('+ New')?.click();
+    await settle(fixture);
+    expect(root.querySelector('dialog.story-dialog')?.hasAttribute('open')).toBe(true);
+
+    live.applySnapshot({
+      ...ada,
+      you: { ...ada.you, role: 'Voter' },
+      participants: [
+        person('p-1', 'Ada', true),
+        { ...person('p-2', 'Grace', true), role: 'Facilitator' },
+      ],
+      facilitatorRevision: ada.facilitatorRevision + 1,
+    });
+    refreshFromLive();
+    await settle(fixture);
+
+    expect(root.querySelector('dialog')).toBeNull();
+    expect(text(fixture)).toContain('You are no longer the facilitator');
   });
 
   it('disables everything in a closed room', async () => {
@@ -774,7 +817,14 @@ describe('StoryList', () => {
 
     it('offers no Delete to a voter', async () => {
       await show({
-        you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
+        you: {
+          participantId: 'p-2',
+          displayName: 'Grace',
+          role: 'Voter',
+          vote: null,
+          login: null,
+          avatarUrl: null,
+        },
       });
       expect(button('Delete')).toBeUndefined();
     });

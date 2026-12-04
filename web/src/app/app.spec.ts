@@ -4,9 +4,8 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { settle } from '../testing/test-helpers';
+import { settle, signInForTest } from '../testing/test-helpers';
 import { App } from './app';
-import { HeaderIdentity } from './identity';
 import { routes } from './app.routes';
 
 @Component({ template: '<p>Page</p>' })
@@ -30,25 +29,8 @@ describe('App', () => {
     expect(root.querySelector('main#main')).not.toBeNull();
   });
 
-  it('shows your name and avatar in the header only while you are in a room', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    const root = fixture.nativeElement as HTMLElement;
-    expect(root.querySelector('.who')).toBeNull();
-
-    TestBed.inject(HeaderIdentity).you.set({ displayName: 'Blake', role: 'Facilitator' });
-    await fixture.whenStable();
-    expect(root.querySelector('.who-name')?.textContent).toBe('Blake');
-    expect(root.querySelector('.who .avatar')?.textContent).toContain('B');
-    expect(root.querySelector('.who')?.getAttribute('title')).toBe('Facilitator');
-    expect(root.querySelector('.header-end app-theme-toggle')).not.toBeNull();
-
-    TestBed.inject(HeaderIdentity).you.set(null);
-    await fixture.whenStable();
-    expect(root.querySelector('.who')).toBeNull();
-  });
-
   it('shows the landing page at the root', async () => {
+    await signInForTest();
     const harness = await RouterTestingHarness.create();
     const landing = await harness.navigateByUrl('/');
 
@@ -57,6 +39,7 @@ describe('App', () => {
   });
 
   it('sends unknown paths back to the landing page', async () => {
+    await signInForTest();
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl('/nothing/here');
 

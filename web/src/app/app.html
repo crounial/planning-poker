@@ -2,12 +2,6 @@
 <header class="site-header">
   <a routerLink="/" class="brand">Planning Poker</a>
   <div class="header-end">
-    @if (identity.you(); as you) {
-      <span class="who" [attr.title]="you.role">
-        <app-avatar [name]="you.displayName" />
-        <span class="who-name">{{ you.displayName }}</span>
-      </span>
-    }
     @if (auth.account(); as account) {
       <app-account-chip [account]="account" />
     } @else if (auth.enabled()) {

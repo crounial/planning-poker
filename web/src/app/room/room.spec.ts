@@ -1,10 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { HUB_CONNECTION_FACTORY } from '../rooms/room-hub';
-import { SessionStore } from '../rooms/session-store';
 import {
   click,
   fakeHubFactory,
@@ -15,9 +14,7 @@ import {
   submit,
   text,
   tick,
-  typeInto,
 } from '../../testing/test-helpers';
-import { HeaderIdentity } from '../identity';
 import { RoomSnapshot } from '../rooms/models';
 import { RoomsApi } from '../rooms/rooms-api';
 import { RoomPage } from './room';
@@ -71,6 +68,7 @@ describe('RoomPage', () => {
         ],
       },
     ],
+    facilitatorChanges: [],
   };
 
   /** Tick, answer any history GET the history view started, then settle. */
@@ -134,16 +132,6 @@ describe('RoomPage', () => {
     expect(root.querySelector('.player-offline')).toBeNull();
   });
 
-  it('shows who you are in the app header while the room is showing, and clears it on leaving', async () => {
-    const identity = TestBed.inject(HeaderIdentity);
-    await open();
-    await flushSnapshot();
-    expect(identity.you()).toEqual({ displayName: 'Grace', role: 'Voter' });
-
-    fixture.destroy();
-    expect(identity.you()).toBeNull();
-  });
-
   it('shows the room deck as cards to pick from, and the current story', async () => {
     await open();
     await flushSnapshot();
@@ -190,17 +178,17 @@ describe('RoomPage', () => {
     expect(root.querySelector('.badge')?.classList).toContain('badge-closed');
   });
 
-  it('offers to join when the visitor is not a participant (401), then shows the room', async () => {
+  it('offers to join when the signed-in visitor is not a participant (403), then shows the room', async () => {
     await open();
     http
       .expectOne('/api/rooms/ABC234')
-      .flush({ title: 'Not a participant' }, { status: 401, statusText: 'Unauthorized' });
+      .flush({ title: 'Not a participant' }, { status: 403, statusText: 'Forbidden' });
     await settleView();
 
     expect(text(fixture)).toContain('Join room ABC234');
     expect(root.querySelector('#join-code')).toBeNull();
+    expect(root.querySelector('#join-display-name')).toBeNull();
 
-    typeInto(root, '#join-display-name', 'Grace');
     submit(root);
     await settleView();
     http
@@ -226,6 +214,70 @@ describe('RoomPage', () => {
     expect(root.querySelector('a[href="/"]')).not.toBeNull();
   });
 
+  it('sends a signed-out visitor (401) to GitHub and back to this room', async () => {
+    await open();
+    http
+      .expectOne('/api/rooms/ABC234')
+      .flush({ type: 'urn:planning-poker:sign-in-required' }, { status: 401, statusText: 'x' });
+    await settleView();
+
+    expect(root.querySelector('h1')?.textContent).toContain('Sign in to open this room');
+    const link = root.querySelector<HTMLAnchorElement>('a.button-link.primary');
+    expect(link?.getAttribute('href')).toBe('/api/auth/github/login?returnUrl=%2Fr%2FABC234');
+    expect(hubs.created).toEqual([]);
+  });
+
+  it('says a room from before sign-in is archived (410)', async () => {
+    await open();
+    http
+      .expectOne('/api/rooms/ABC234')
+      .flush({ type: 'urn:planning-poker:room-archived' }, { status: 410, statusText: 'Gone' });
+    await settleView();
+
+    expect(root.querySelector('h1')?.textContent).toContain('archived');
+    expect(root.querySelector('a[href="/"]')).not.toBeNull();
+    expect(hubs.created).toEqual([]);
+  });
+
+  it('shows the access-denied page for an account that left the organization (403)', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await open();
+    http
+      .expectOne('/api/rooms/ABC234')
+      .flush(
+        { type: 'urn:planning-poker:not-an-org-member', organization: 'fake-org' },
+        { status: 403, statusText: 'Forbidden' },
+      );
+    await settleView();
+    http
+      .expectOne('/api/auth/me')
+      .flush({ type: 'urn:planning-poker:not-an-org-member' }, { status: 403, statusText: 'x' });
+    await settleView();
+
+    expect(navigate).toHaveBeenCalledWith(['/access-denied'], {
+      queryParams: { reason: 'not-member' },
+    });
+    expect(hubs.created).toEqual([]);
+  });
+
+  it('leaves for the access-denied page when the server says access was removed mid-session', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await open();
+    await flushSnapshot();
+    expect(hubs.created.length).toBeGreaterThan(0);
+
+    hubs.last().emit('accessRevoked');
+    await settleView();
+    http
+      .expectOne('/api/auth/me')
+      .flush({ type: 'urn:planning-poker:not-an-org-member' }, { status: 403, statusText: 'x' });
+    await settleView();
+
+    expect(navigate).toHaveBeenCalledWith(['/access-denied'], {
+      queryParams: { reason: 'not-member' },
+    });
+  });
+
   it('shows other failures and retries on request', async () => {
     await open();
     http
@@ -241,31 +293,13 @@ describe('RoomPage', () => {
     expect(root.querySelector('h1')?.textContent).toContain('Sprint 42');
   });
 
-  describe('access token', () => {
-    it('is shown once for the room just created or joined, and can be dismissed', async () => {
-      TestBed.inject(SessionStore).remember(session);
-      await open();
-      await flushSnapshot();
+  it('has no access token panel: the sign-in is the identity', async () => {
+    await open();
+    await flushSnapshot();
 
-      const input = root.querySelector<HTMLInputElement>('#access-token');
-      expect(input?.value).toBe('token-value-123');
-      expect(input?.readOnly).toBe(true);
-      expect(text(fixture)).toContain('cannot be recovered');
-
-      click(root, '.token-panel button:last-of-type');
-      await settleView();
-
-      expect(root.querySelector('#access-token')).toBeNull();
-      expect(TestBed.inject(SessionStore).latest()).toBeNull();
-    });
-
-    it('is not shown for a different room or when nothing was issued', async () => {
-      TestBed.inject(SessionStore).remember({ ...session, code: 'QQQQQQ' });
-      await open();
-      await flushSnapshot();
-
-      expect(root.querySelector('#access-token')).toBeNull();
-    });
+    expect(root.querySelector('.token-panel')).toBeNull();
+    expect(root.querySelector('#access-token')).toBeNull();
+    expect(text(fixture)).not.toContain('token');
   });
 
   describe('copying', () => {
@@ -327,7 +361,7 @@ describe('RoomPage', () => {
       await open();
       http
         .expectOne('/api/rooms/ABC234')
-        .flush({ title: 'Not a participant' }, { status: 401, statusText: 'Unauthorized' });
+        .flush({ title: 'Not a participant' }, { status: 403, statusText: 'Forbidden' });
       await settleView();
 
       expect(hubs.created).toEqual([]);
@@ -408,8 +442,7 @@ describe('RoomPage', () => {
       expect(hub.stopped).toBe(1);
     });
 
-    it('does not use the token or any browser storage for the connection', async () => {
-      TestBed.inject(SessionStore).remember(session);
+    it('does not use any browser storage for the connection', async () => {
       await openLive();
 
       expect(hubs.created.map((c) => c.code)).toEqual(['ABC234']);
@@ -472,7 +505,14 @@ describe('RoomPage', () => {
 
     it('lets only the facilitator reveal, and shows every card with the statistics', async () => {
       await openVoting({
-        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: 'M' },
+        you: {
+          participantId: 'p-1',
+          displayName: 'Ada',
+          role: 'Facilitator',
+          vote: 'M',
+          login: null,
+          avatarUrl: null,
+        },
         participants: everyone.map((p) => ({ ...p, hasVoted: true })),
       });
       expect(text(fixture)).toContain('2 of 2 have voted');
@@ -586,7 +626,14 @@ describe('RoomPage', () => {
         finalEstimate: null,
       };
       await openVoting({
-        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: 'M' },
+        you: {
+          participantId: 'p-1',
+          displayName: 'Ada',
+          role: 'Facilitator',
+          vote: 'M',
+          login: null,
+          avatarUrl: null,
+        },
         participants: everyone.map((p) => ({ ...p, hasVoted: true })),
         result: revealed,
         stories: [{ ...snapshot.stories[0], status: 'Revealed' as const }],
@@ -686,7 +733,14 @@ describe('RoomPage', () => {
 
       hubs.last().emit('snapshot', {
         ...snapshot,
-        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+        you: {
+          participantId: 'p-1',
+          displayName: 'Ada',
+          role: 'Facilitator',
+          vote: null,
+          login: null,
+          avatarUrl: null,
+        },
       });
       await settleView();
 
@@ -701,7 +755,14 @@ describe('RoomPage', () => {
       await open();
       http.expectOne('/api/rooms/ABC234').flush({
         ...snapshot,
-        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
+        you: {
+          participantId: 'p-1',
+          displayName: 'Ada',
+          role: 'Facilitator',
+          vote: null,
+          login: null,
+          avatarUrl: null,
+        },
         participants: [
           { ...person('p-1', 'Ada', true), role: 'Facilitator' },
           person('p-2', 'Grace', true),

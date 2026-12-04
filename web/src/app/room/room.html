@@ -66,28 +66,6 @@
             @if (feedback(); as message) {
               <p role="status" class="status">{{ message }}</p>
             }
-
-            @if (issued(); as session) {
-              <section class="token-panel" aria-labelledby="token-heading">
-                <h2 id="token-heading">Save your access token</h2>
-                <p>
-                  This token lets you get back into this room from another browser or device. It is
-                  shown only now and cannot be recovered later.
-                </p>
-                <label for="access-token" class="visually-hidden">Access token</label>
-                <input id="access-token" type="text" readonly [value]="session.token" />
-                <div class="actions">
-                  <button
-                    type="button"
-                    class="secondary"
-                    (click)="copy(session.token, 'Token copied.')"
-                  >
-                    Copy token
-                  </button>
-                  <button type="button" class="secondary" (click)="dismissToken()">Dismiss</button>
-                </div>
-              </section>
-            }
           </div>
 
           <p class="visually-hidden" role="status" aria-live="polite">{{ live.announcement() }}</p>
@@ -118,6 +96,29 @@
 
         <app-settings-dialog [snapshot]="snapshot" [(open)]="settingsOpen" />
       </article>
+    }
+    @case ('signed-out') {
+      <section class="card narrow" role="alert">
+        <h1>Sign in to open this room</h1>
+        <p>
+          Your sign-in ended or has not happened yet. Sign in with GitHub and you come straight back
+          here.
+        </p>
+        <a class="button-link primary" [href]="signInHref()">Sign in with GitHub</a>
+      </section>
+    }
+    @case ('archived') {
+      <section class="card narrow" role="alert">
+        <h1>This room is archived</h1>
+        <p>
+          Room <span class="code">{{ normalizedCode() }}</span> was created before sign-in was
+          required, so it can no longer be opened. Start a new room instead.
+        </p>
+        <a routerLink="/" class="button-link">Back to start</a>
+      </section>
+    }
+    @case ('removed') {
+      <p role="status" class="status">Checking your access…</p>
     }
     @case ('needs-join') {
       <section class="card narrow">

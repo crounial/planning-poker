@@ -31,7 +31,14 @@ const near: RevealedResult = {
 };
 
 const facilitator = {
-  you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator' as const, vote: null },
+  you: {
+    participantId: 'p-1',
+    displayName: 'Ada',
+    role: 'Facilitator' as const,
+    vote: null,
+    login: null,
+    avatarUrl: null,
+  },
 };
 
 describe('RoomControls', () => {
@@ -183,7 +190,14 @@ describe('RoomControls', () => {
       expect(text(fixture)).toContain('The facilitator flips the cards');
 
       await show({
-        you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer', vote: null },
+        you: {
+          participantId: 'p-3',
+          displayName: 'Linus',
+          role: 'Observer',
+          vote: null,
+          login: null,
+          avatarUrl: null,
+        },
         result: near,
       });
       expect(root.querySelector('button')).toBeNull();

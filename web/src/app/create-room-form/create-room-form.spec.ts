@@ -2,7 +2,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { SessionStore } from '../rooms/session-store';
 import { choose, session, submit, text, typeInto, settle } from '../../testing/test-helpers';
 import { CreateRoomForm } from './create-room-form';
 
@@ -28,12 +27,11 @@ describe('CreateRoomForm', () => {
 
   async function fillValid(): Promise<void> {
     typeInto(root, '#create-name', '  Sprint 42 ');
-    typeInto(root, '#create-display-name', ' Ada ');
     await settle(fixture);
   }
 
   it('shows the fields with labels', () => {
-    for (const label of ['Room name', 'Your name', 'Card deck', 'Passphrase']) {
+    for (const label of ['Room name', 'Card deck', 'Passphrase']) {
       expect(text(fixture)).toContain(label);
     }
     expect(root.querySelector('#create-custom-deck')).toBeNull();
@@ -45,20 +43,19 @@ describe('CreateRoomForm', () => {
 
     http.expectNone('/api/rooms');
     const errors = [...root.querySelectorAll('.field-error')].map((e) => e.textContent?.trim());
-    expect(errors).toHaveLength(2);
+    expect(errors).toHaveLength(1);
     expect(text(fixture)).toContain('Enter a room name');
-    expect(text(fixture)).toContain('Enter the name others will see');
+    expect(root.querySelector('#create-display-name')).toBeNull();
     expect(root.querySelector('#create-name')?.getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('treats whitespace-only names as missing', async () => {
+  it('treats a whitespace-only room name as missing', async () => {
     typeInto(root, '#create-name', '   ');
-    typeInto(root, '#create-display-name', '   ');
     submit(root);
     await settle(fixture);
 
     http.expectNone('/api/rooms');
-    expect(root.querySelectorAll('.field-error')).toHaveLength(2);
+    expect(root.querySelectorAll('.field-error')).toHaveLength(1);
   });
 
   it('requires at least 4 characters when a passphrase is set', async () => {
@@ -71,7 +68,7 @@ describe('CreateRoomForm', () => {
     expect(text(fixture)).toContain('at least 4 characters');
   });
 
-  it('creates the room, remembers the token, and opens the room page', async () => {
+  it('creates the room without asking for a name, and opens the room page', async () => {
     await fillValid();
     submit(root);
     await settle(fixture);
@@ -80,13 +77,11 @@ describe('CreateRoomForm', () => {
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({
       name: 'Sprint 42',
-      displayName: 'Ada',
       deckKind: 'Fibonacci',
     });
     request.flush(session);
     await settle(fixture);
 
-    expect(TestBed.inject(SessionStore).latest()).toEqual(session);
     expect(navigate).toHaveBeenCalledWith(['/r', 'ABC234']);
   });
 
@@ -144,7 +139,6 @@ describe('CreateRoomForm', () => {
     const request = http.expectOne('/api/rooms');
     expect(request.request.body).toEqual({
       name: 'Sprint 42',
-      displayName: 'Ada',
       deckKind: 'TShirt',
     });
     request.flush(session);

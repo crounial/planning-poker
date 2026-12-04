@@ -1,10 +1,12 @@
 import { Routes } from '@angular/router';
+import { authGuard } from './auth/auth.guard';
 import { Landing } from './landing/landing';
 
 export const routes: Routes = [
-  { path: '', component: Landing, title: 'Planning Poker' },
+  { path: '', component: Landing, canActivate: [authGuard], title: 'Planning Poker' },
   {
     path: 'r/:code',
+    canActivate: [authGuard],
     loadComponent: () => import('./room/room').then((m) => m.RoomPage),
     title: 'Room · Planning Poker',
   },

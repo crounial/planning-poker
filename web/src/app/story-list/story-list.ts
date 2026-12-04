@@ -156,6 +156,21 @@ export class StoryList {
       this.viewport()?.checkViewportSize();
     });
 
+    // Losing the facilitator role (someone took it over) closes whatever facilitator-only dialog was open.
+    effect(() => {
+      if (this.facilitator()) {
+        return;
+      }
+      untracked(() => {
+        if (this.dialogOpen() || this.editing() !== null || this.confirmingDelete() !== null) {
+          this.dialogOpen.set(false);
+          this.editing.set(null);
+          this.confirmingDelete.set(null);
+          this.problem.set(['You are no longer the facilitator, so the open dialog was closed.']);
+        }
+      });
+    });
+
     // Completed and All come from the server. Load them when the tab opens and again whenever the story list
     // changes (the snapshot carries only the Active stories), keeping at least as many as were already loaded.
     effect(() => {

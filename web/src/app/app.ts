@@ -5,19 +5,16 @@ import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router
 import { filter, skip } from 'rxjs';
 import { AccountChip } from './auth/account-chip';
 import { AuthService } from './auth/auth.service';
-import { Avatar } from './avatar/avatar';
-import { HeaderIdentity } from './identity';
 import { ThemeToggle } from './theme/theme-toggle';
 
 @Component({
-  imports: [AccountChip, Avatar, RouterOutlet, RouterLink, ThemeToggle],
+  imports: [AccountChip, RouterOutlet, RouterLink, ThemeToggle],
   selector: 'app-root',
   templateUrl: './app.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App {
   private readonly document = inject(DOCUMENT);
-  protected readonly identity = inject(HeaderIdentity);
   protected readonly auth = inject(AuthService);
 
   constructor() {

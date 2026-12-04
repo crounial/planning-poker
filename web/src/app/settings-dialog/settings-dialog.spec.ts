@@ -42,6 +42,7 @@ describe('SettingsDialog', () => {
           closedAt: null,
         },
         stories: [],
+        facilitatorChanges: [],
       }),
     );
     const fixture = TestBed.createComponent(Host);

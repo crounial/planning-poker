@@ -19,16 +19,24 @@ export async function newPerson(
   viewport?: { width: number; height: number },
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ colorScheme, ...(viewport ? { viewport } : {}) });
+  await keepOffline(context);
   return { context, page: await context.newPage() };
 }
 
-/** Hides the one-time token panel so no token ends up in a screenshot. */
-export async function dismissToken(page: Page): Promise<void> {
-  const dismiss = page.getByRole('button', { name: 'Dismiss' });
-  if (await dismiss.isVisible()) {
-    await dismiss.click();
-    await expect(page.getByText('Save your access token')).toBeHidden();
-  }
+/** Makes an API call the way the app's own code does: with the session cookie and the anti-forgery header. */
+export async function apiSend(
+  context: BrowserContext,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  data?: unknown,
+) {
+  const cookies = await context.cookies('http://localhost:4200');
+  const xsrf = cookies.find((c) => c.name === 'XSRF-TOKEN')?.value ?? '';
+  return context.request.fetch(path, {
+    method,
+    headers: { 'X-XSRF-TOKEN': decodeURIComponent(xsrf) },
+    ...(data === undefined ? {} : { data }),
+  });
 }
 
 /** Opens the Settings dialog (the facilitator) or the History dialog (everyone else). */
@@ -49,19 +57,40 @@ export function card(page: Page, label: string) {
     .getByRole('button', { name: label, exact: true });
 }
 
+/** The GitHub login the fake gives a person called `name`: "Ada" is `ada`, "Grace Hopper" is `gracehopper`. */
+export function loginFor(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Signs `name` in through the real flow (login page, the fake GitHub, the callback) and ends on `returnUrl`.
+ * The fake creates the account on the spot: login from the name, display name exactly as given.
+ */
+export async function signIn(page: Page, name: string, returnUrl = '/'): Promise<void> {
+  // Already signed in (a test that uses a person twice): just go where they were headed.
+  const me = (await (await page.request.get('/api/auth/me')).json()) as {
+    signedIn: boolean;
+    account: { login: string } | null;
+  };
+  if (me.signedIn && me.account?.login === loginFor(name)) {
+    await page.goto(returnUrl);
+    return;
+  }
+  await signInAs(page, loginFor(name), returnUrl, name);
+  await page.waitForURL((url) => url.pathname + url.search === returnUrl);
+}
+
 export async function createRoom(page: Page, room: string, name: string): Promise<string> {
-  await page.goto('/');
+  await signIn(page, name);
   const create = page.locator('app-create-room-form');
   await create.getByLabel('Room name').fill(room);
-  await create.getByLabel('Your name').fill(name);
   await create.getByRole('button', { name: 'Create room' }).click();
   await expect(page.getByRole('heading', { level: 1, name: room })).toBeVisible();
   return (await page.locator('.code-large').innerText()).trim();
 }
 
 export async function joinRoom(page: Page, code: string, name: string): Promise<void> {
-  await page.goto(`/r/${code}`);
-  await page.getByLabel('Your name').fill(name);
+  await signIn(page, name, `/r/${code}`);
   await page.getByRole('button', { name: 'Join room' }).click();
   await expect(page.getByText(`You are ${name} (Voter)`)).toBeVisible();
 }
@@ -84,13 +113,16 @@ export function contrast(foreground: string, background: string): number {
 
 export const FAKE_GITHUB = 'http://127.0.0.1:5090';
 
-/** Steers the fake GitHub: `reset`, `next-user?login=`, `remove-member?login=` (all POST). */
+/** Steers the fake GitHub: `reset`, `next-user?login=&name=`, `remove-member?login=` (all POST). */
 export async function fakeGitHub(
   request: APIRequestContext,
   action: 'reset' | 'next-user' | 'remove-member',
   login?: string,
+  name?: string,
 ): Promise<void> {
-  const query = login ? `?login=${encodeURIComponent(login)}` : '';
+  const query = login
+    ? `?login=${encodeURIComponent(login)}${name ? `&name=${encodeURIComponent(name)}` : ''}`
+    : '';
   const response = await request.post(`${FAKE_GITHUB}/__control/${action}${query}`);
   expect(response.ok()).toBe(true);
 }
@@ -112,20 +144,29 @@ const AVATAR_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#2f9e6e"/><circle cx="32" cy="26" r="11" fill="#fff"/><rect x="14" y="42" width="36" height="22" rx="11" fill="#fff"/></svg>';
 
 /**
- * Nothing leaves the machine: requests to any host other than localhost / 127.0.0.1 are refused, except GitHub's
- * avatar host, which gets a made-up picture (the app is allowed to show avatars from there).
+ * Nothing leaves the machine: requests to any host other than localhost / 127.0.0.1 are refused (and fail the test),
+ * except GitHub's avatar host, which gets a made-up picture (the app is allowed to show avatars from there).
  */
 export async function keepOffline(
   context: BrowserContext,
   avatars: 'picture' | 'broken' = 'picture',
+  onRefused?: (url: string) => void,
 ) {
   await context.route(
     (url) => !['localhost', '127.0.0.1'].includes(url.hostname),
     (route) => {
-      if (new URL(route.request().url()).hostname === 'avatars.githubusercontent.com') {
+      const url = route.request().url();
+      if (new URL(url).hostname === 'avatars.githubusercontent.com') {
         return avatars === 'picture'
           ? route.fulfill({ contentType: 'image/svg+xml', body: AVATAR_SVG })
           : route.abort();
+      }
+      // The guard: a page that reaches for any other host fails the test that opened it (unless the test is
+      // the one checking the guard, which passes its own `onRefused`).
+      if (onRefused) {
+        onRefused(url);
+      } else {
+        expect.soft(url, 'a request left for a non-local host').toBe('local only');
       }
       return route.abort();
     },
@@ -154,8 +195,13 @@ export async function expectFakeGitHubApi(request: APIRequestContext): Promise<v
 }
 
 /** Goes through the real sign-in: the login page, the fake GitHub, the callback, back to the app. */
-export async function signInAs(page: Page, login: string, returnUrl = '/'): Promise<void> {
-  await fakeGitHub(page.request, 'next-user', login);
+export async function signInAs(
+  page: Page,
+  login: string,
+  returnUrl = '/',
+  name?: string,
+): Promise<void> {
+  await fakeGitHub(page.request, 'next-user', login, name);
   await page.goto(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
   await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
 }

@@ -8,27 +8,29 @@ export type RoomStatus = 'Open' | 'Closed';
 export type StoryStatus = 'Pending' | 'Voting' | 'Revealed' | 'Skipped';
 export type TimerStatus = 'Idle' | 'Running' | 'Paused' | 'Expired';
 
+/** Problem types the API uses for the cases the UI treats specially. */
+export const SIGN_IN_REQUIRED = 'urn:planning-poker:sign-in-required';
+export const ROOM_ARCHIVED = 'urn:planning-poker:room-archived';
+
 export interface CreateRoomRequest {
   name: string;
-  displayName: string;
   deckKind: DeckKind;
   customDeck?: string[];
   passphrase?: string;
 }
 
+/** Who you are comes from the GitHub sign-in, so joining sends only the role and, if the room has one, the passphrase. */
 export interface JoinRoomRequest {
-  displayName: string;
   role: JoinRole;
   passphrase?: string;
 }
 
-/** Returned once on create/join. The token is also set as an HTTP-only cookie by the API. */
+/** Returned when a room is created (201), joined (201) or rejoined (200). There is no token: the sign-in session is the identity. */
 export interface ParticipantSession {
   code: string;
   participantId: string;
   displayName: string;
   role: ParticipantRole;
-  token: string;
 }
 
 export interface RoomInfo {
@@ -51,6 +53,8 @@ export interface YouInfo {
   role: ParticipantRole;
   /** Your own card for the current round, or null. Nobody else's card is ever sent before the reveal. */
   vote: string | null;
+  login: string | null;
+  avatarUrl: string | null;
 }
 
 export interface ParticipantInfo {
@@ -63,6 +67,29 @@ export interface ParticipantInfo {
   hasVoted: boolean;
   /** Whole seconds from the round opening to their current card; null when unknown or not voted. */
   voteLatencySeconds: number | null;
+  /** GitHub login: tells two people with the same display name apart. Null for someone from before sign-in. */
+  login: string | null;
+  avatarUrl: string | null;
+}
+
+export type FacilitatorChangeKind = 'Created' | 'Assigned' | 'TookOver';
+
+/** One line of the room's facilitator history. */
+export interface FacilitatorActivity {
+  kind: FacilitatorChangeKind;
+  at: string;
+  fromParticipantId: string | null;
+  fromName: string | null;
+  toParticipantId: string;
+  toName: string;
+  byParticipantId: string;
+  byName: string;
+}
+
+/** Pushed when the facilitator role moves. `revision` counts the changes of the room (the first facilitator is 1). */
+export interface FacilitatorChangedEvent {
+  revision: number;
+  change: FacilitatorActivity;
 }
 
 export interface StoryInfo {
@@ -117,6 +144,10 @@ export interface RoomSnapshot {
   result: RevealedResult | null;
   /** The room countdown, as of serverNow. */
   timer: TimerInfo;
+  /** The latest facilitator changes, newest first. */
+  facilitatorActivity: FacilitatorActivity[];
+  /** How many facilitator changes the room has had. */
+  facilitatorRevision: number;
 }
 
 export interface TimerInfo {
@@ -216,6 +247,7 @@ export interface RoomClosedEvent {
 export interface RoomHistory {
   room: HistoryRoomInfo;
   stories: HistoryStory[];
+  facilitatorChanges: FacilitatorActivity[];
 }
 
 export interface HistoryRoomInfo {
@@ -258,4 +290,5 @@ export interface HistoryVote {
   /** Null until this round has been revealed. */
   card: string | null;
   submittedAt: string;
+  login: string | null;
 }

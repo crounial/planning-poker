@@ -7,7 +7,9 @@
     }
   </h2>
   @if (fixedCode() === null) {
-    <p class="hint">Got a code from your facilitator? Enter it with the name you want to use.</p>
+    <p class="hint">
+      Got a code from your facilitator? Enter it here. You join under your GitHub name.
+    </p>
   }
 
   @if (fixedCode() === null) {
@@ -33,23 +35,11 @@
     </div>
   }
 
-  <div class="field">
-    <label for="join-display-name">Your name</label>
-    <input
-      id="join-display-name"
-      type="text"
-      formControlName="displayName"
-      maxlength="50"
-      autocomplete="nickname"
-      [attr.aria-invalid]="invalid('displayName')"
-      aria-describedby="join-display-name-error"
-    />
-    @if (invalid('displayName')) {
-      <p class="field-error" id="join-display-name-error">
-        Enter the name others will see (up to 50 characters).
-      </p>
-    }
-  </div>
+  @if (auth.account(); as account) {
+    <p class="hint">
+      You join as <strong>{{ account.displayName }}</strong> (&#64;{{ account.login }}).
+    </p>
+  }
 
   <fieldset class="field">
     <legend>Join as</legend>
@@ -79,6 +69,9 @@
       <strong>{{ problem.title }}</strong>
       @for (line of problem.lines; track line) {
         <p>{{ line }}</p>
+      }
+      @if (problem.status === 401) {
+        <p><a routerLink="/login">Sign in again</a></p>
       }
     </div>
   }
