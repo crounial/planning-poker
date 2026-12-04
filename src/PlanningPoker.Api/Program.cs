@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication;
+using PlanningPoker.Api.Realtime;
 using PlanningPoker.Api.Rooms;
 using PlanningPoker.Infrastructure;
 
@@ -8,6 +10,20 @@ builder.Services.AddPlanningPokerInfrastructure();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RoomService>();
 builder.Services.AddProblemDetails();
+
+// Real time: one in-process hub on a single instance (no Azure SignalR). Hub connections authenticate with the
+// participant token only. REST keeps doing its own token check; the handler ignores every other path (it is
+// the only scheme, so ASP.NET Core also runs it as the default for each request).
+builder.Services
+    .AddSignalR()
+    .AddJsonProtocol(options =>
+        options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
+builder.Services
+    .AddAuthentication()
+    .AddScheme<AuthenticationSchemeOptions, ParticipantTokenHandler>(ParticipantTokenAuthentication.Scheme, null);
+builder.Services.AddAuthorization();
+builder.Services.AddSingleton<PresenceService>();
+builder.Services.AddHostedService<PresenceReset>();
 builder.Services.AddOpenApi();
 
 // Malformed requests (bad JSON, unknown enum names) answer 400 in every environment. By default Development
@@ -20,6 +36,8 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
@@ -29,6 +47,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapRoomEndpoints();
+app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
 
 await app.RunAsync();
 

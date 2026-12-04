@@ -160,6 +160,16 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             .SingleOrDefaultAsync(p => p.RoomId == room.Id && p.TokenHash == hash, cancellationToken);
     }
 
+    /// <summary>The snapshot as seen by <paramref name="participantId"/>, or null if they no longer exist.</summary>
+    public async Task<RoomSnapshot?> BuildSnapshotForAsync(Guid participantId, CancellationToken cancellationToken)
+    {
+        var you = await db.Participants
+            .AsNoTracking()
+            .Include(p => p.Room)
+            .SingleOrDefaultAsync(p => p.Id == participantId, cancellationToken);
+        return you is null ? null : await BuildSnapshotAsync(you.Room, you, cancellationToken);
+    }
+
     public async Task<RoomSnapshot> BuildSnapshotAsync(Room room, Participant you, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(room);

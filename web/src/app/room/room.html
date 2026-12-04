@@ -5,7 +5,7 @@
 } @else {
   @switch (current.kind) {
     @case ('ready') {
-      @let snapshot = current.snapshot;
+      @let snapshot = view() ?? current.snapshot;
       <article class="room">
         <header class="room-header">
           <div>
@@ -63,20 +63,61 @@
           You are <strong>{{ snapshot.you.displayName }}</strong> ({{ snapshot.you.role }}).
         </p>
 
+        <p class="live-status" [attr.data-status]="live.status()">
+          <span class="dot" aria-hidden="true"></span>
+          @switch (live.status()) {
+            @case ('live') {
+              <span>Live: changes appear here as they happen.</span>
+            }
+            @case ('reconnecting') {
+              <span>Connection lost. Trying to reconnect…</span>
+            }
+            @case ('offline') {
+              <span>Not connected, so this page will not update.</span>
+              <button type="button" class="secondary" (click)="reconnect()">Reconnect</button>
+            }
+            @default {
+              <span>Connecting…</span>
+            }
+          }
+        </p>
+        <p class="visually-hidden" role="status" aria-live="polite">{{ live.announcement() }}</p>
+
         <section aria-labelledby="participants-heading">
-          <h2 id="participants-heading">Participants ({{ snapshot.participants.length }})</h2>
+          <h2 id="participants-heading">Online ({{ online().length }})</h2>
           <ul class="participants">
-            @for (person of snapshot.participants; track person.id) {
+            @for (person of online(); track person.id) {
               <li>
+                <span class="dot dot-online" aria-hidden="true"></span>
                 <span>{{ person.displayName }}</span>
                 @if (person.id === snapshot.you.participantId) {
                   <span class="you-tag">you</span>
                 }
                 <span class="role">{{ person.role }}</span>
               </li>
+            } @empty {
+              <li class="hint">Nobody is connected right now.</li>
             }
           </ul>
         </section>
+
+        @if (offline().length > 0) {
+          <section aria-labelledby="offline-heading">
+            <h2 id="offline-heading">Offline ({{ offline().length }})</h2>
+            <ul class="participants participants-offline">
+              @for (person of offline(); track person.id) {
+                <li>
+                  <span class="dot" aria-hidden="true"></span>
+                  <span>{{ person.displayName }}</span>
+                  @if (person.id === snapshot.you.participantId) {
+                    <span class="you-tag">you</span>
+                  }
+                  <span class="role">{{ person.role }}</span>
+                </li>
+              }
+            </ul>
+          </section>
+        }
 
         @if (snapshot.room.deckKind === 'Custom' && snapshot.room.customDeck) {
           <section aria-labelledby="deck-heading">
@@ -106,7 +147,7 @@
         </section>
 
         <p class="hint read-only-note">
-          This page shows the room as it is right now. Live updates and voting come in later
+          Joining, leaving and going offline show up live. Stories and voting come in later
           versions.
         </p>
       </article>

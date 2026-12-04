@@ -1,0 +1,31 @@
+using PlanningPoker.Api.Rooms;
+
+namespace PlanningPoker.Api.Realtime;
+
+/// <summary>
+/// Messages the server pushes to browsers connected to <c>/hubs/room</c>. The method names are the SignalR
+/// event names; the TypeScript and .NET clients match them case-insensitively (<c>snapshot</c>,
+/// <c>participantJoined</c>, <c>presenceChanged</c>).
+/// </summary>
+public interface IRoomClient
+{
+    /// <summary>The current room state for this participant. Sent to a connection when it connects or reconnects.</summary>
+    Task Snapshot(RoomSnapshot snapshot);
+
+    /// <summary>Someone joined the room (they are not connected yet; a presence change follows when they are).</summary>
+    Task ParticipantJoined(ParticipantInfo participant);
+
+    /// <summary>A participant's first connection opened (online) or their last one closed (offline).</summary>
+    Task PresenceChanged(PresenceChange change);
+}
+
+/// <param name="ParticipantId">The participant whose presence changed.</param>
+/// <param name="IsConnected">True when at least one browser tab of that participant is connected.</param>
+/// <param name="At">When the change happened (UTC).</param>
+public sealed record PresenceChange(Guid ParticipantId, bool IsConnected, DateTimeOffset At);
+
+/// <summary>SignalR group names. One group per room, keyed by the room's id (never by the guessable code).</summary>
+internal static class RoomGroups
+{
+    public static string Name(Guid roomId) => $"room:{roomId:N}";
+}

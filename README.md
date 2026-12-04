@@ -2,21 +2,23 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 4 of 12 (Angular create and join screens). You can create a room, join one by code, and see
-a read-only view of it in the browser; there is no live updating or voting yet (those come in later chunks).
-The design, data model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
+**Status:** chunk 5 of 12 (SignalR presence). Rooms can be created and joined in the browser, and everyone in a
+room sees people join, come online, and go offline live, without refreshing. There is no voting yet (that comes
+in later chunks). The design, data model, hosting estimates, and the chunk list are in
+[`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
-| Piece            | Version (pinned)                                                              |
-| ---------------- | ----------------------------------------------------------------------------- |
-| .NET SDK         | 10.0.404 (LTS), pinned in `global.json`                                       |
-| Angular          | 22.3.x (`web/`), Vitest unit tests, ESLint (`angular-eslint`)                 |
-| Node.js          | 26.14.0 LTS (`.nvmrc`)                                                        |
-| Test runner      | xUnit v3 4.0.3 on Microsoft.Testing.Platform                                  |
-| EF Core          | 10.0.15 (`Microsoft.EntityFrameworkCore.SqlServer`), `dotnet-ef` 10.0.15      |
-| Database         | Azure SQL Database in production; SQL Server 2025 CU11 container locally      |
-| Integration test | Testcontainers.MsSql 4.17.0 (real SQL Server in a Podman or Docker container) |
+| Piece            | Version (pinned)                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| .NET SDK         | 10.0.404 (LTS), pinned in `global.json`                                                   |
+| Angular          | 22.3.x (`web/`), Vitest unit tests, ESLint (`angular-eslint`)                             |
+| Node.js          | 26.14.0 LTS (`.nvmrc`)                                                                    |
+| Test runner      | xUnit v3 4.0.3 on Microsoft.Testing.Platform                                              |
+| EF Core          | 10.0.15 (`Microsoft.EntityFrameworkCore.SqlServer`), `dotnet-ef` 10.0.15                  |
+| Database         | Azure SQL Database in production; SQL Server 2025 CU11 container locally                  |
+| Integration test | Testcontainers.MsSql 4.17.0 (real SQL Server in a Podman or Docker container)             |
+| SignalR clients  | `Microsoft.AspNetCore.SignalR.Client` 10.0.15 (tests), `@microsoft/signalr` 10.0.11 (web) |
 
 ## Prerequisites (Windows)
 
@@ -67,17 +69,19 @@ cd web
 npm start
 ```
 
-Open <http://localhost:4200>. The dev server forwards `/api` to the API on `localhost:5080`
-(`web/proxy.conf.json`), so the browser sees one origin and the HTTP-only session cookie works. The API needs the
+Open <http://localhost:4200>. The dev server forwards `/api` and `/hubs` (including WebSockets) to the API on
+`localhost:5080` (`web/proxy.conf.json`), so the browser sees one origin and the HTTP-only session cookie works. The API needs the
 database from [Database](#database) running and migrated.
 
 What the UI does today:
 
 - **Landing page (`/`):** start a room (name, your name, card deck, optional passphrase) or join one with a code
   and a display name (Voter or Observer).
-- **Room page (`/r/<code>`):** a read-only view loaded from `GET /api/rooms/{code}`: room, participants, custom
-  deck, and stories. Opening the link without being a participant shows the join form. Refresh to see changes;
-  live updates arrive with SignalR in a later chunk.
+- **Room page (`/r/<code>`):** loads the room from `GET /api/rooms/{code}` (room, participants, custom deck,
+  stories), then connects to the live hub. Participants are listed under **Online** and **Offline**, and the page
+  says whether the live connection is up (with a Reconnect button if it gave up). Opening the link without being
+  a participant shows the join form first. To try it, open the room link in a second browser profile (or a
+  private window, which has its own cookies) and join under another name.
 - **Access token:** shown once on the room page after you create or join, so you can save it. It is kept in memory
   only and is never written to `localStorage` or `sessionStorage`; the cookie does the work in the same browser.
 
@@ -222,6 +226,30 @@ How identity works (there are no accounts):
 - Not yet in place (chunk 12, hardening): rate limiting of passphrase guesses, forwarded-header handling
   behind a proxy, and production HTTPS settings.
 
+## Live updates (SignalR)
+
+The API hosts one in-process SignalR hub at `/hubs/room?room=<code>` (single instance; no Azure SignalR).
+Each room is a SignalR group. The server pushes events; clients send nothing over the hub, and state-changing
+commands stay on REST.
+
+| Event (server to client) | When                                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `snapshot`               | To one connection, right after it connects or reconnects: the room as that person sees it |
+| `participantJoined`      | To the room when someone joins through `POST /api/rooms/{code}/join`                      |
+| `presenceChanged`        | To the room when a participant's first connection opens or their last one closes          |
+
+- **Who may connect:** only participants of that room, with the same token REST uses: the `pp_<code>` HTTP-only
+  cookie (browsers) or `Authorization: Bearer <token>`. Anyone else gets `401` from the hub's negotiate request.
+  The token is **not** accepted in the query string, because URLs end up in logs.
+- **Presence:** a participant is online while at least one browser tab is connected, so a refresh or a second tab
+  does not make them flap. The state is kept in memory (right for one instance) and mirrored on the participant
+  row (`IsConnected`, `LastSeenAt`, `LeftAt`). Starting the API clears stale `IsConnected` flags left by a previous
+  run, and a failure to do that (for example the database is not up yet) is logged, not fatal.
+- **Browsers:** the Angular app uses `@microsoft/signalr` 10.0.11 (matching ASP.NET Core 10) with automatic
+  reconnect. A reconnect gets a fresh `snapshot`, so a missed event cannot leave the page wrong.
+- **Scaling note:** presence counts and groups live in one process. Running more than one instance needs a
+  backplane (Azure SignalR Service or Redis) first, which is a later decision in the plan.
+
 ## Secrets and configuration
 
 Never commit secrets, passwords, or connection strings.
@@ -244,19 +272,20 @@ Directory.Build.props               warnings-as-errors, nullable, analyzers (all
 Directory.Packages.props            central NuGet package versions
 .editorconfig / .gitattributes      code style and line endings (LF; .sln stays CRLF)
 compose.yaml                         local SQL Server 2025 (loopback only; Podman or Docker)
-src/PlanningPoker.Api               ASP.NET Core API: /api/health and the rooms endpoints (Rooms/)
+src/PlanningPoker.Api               ASP.NET Core API: /api/health, the rooms endpoints (Rooms/), the SignalR hub (Realtime/)
 src/PlanningPoker.Domain            entities and enums, join codes, token and passphrase hashing
 src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migrations
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
 tests/PlanningPoker.Api.Tests       xUnit v3: WebApplicationFactory and Testcontainers SQL Server tests
 .config/dotnet-tools.json           pins the dotnet-ef tool
 web/                                Angular 22 app (zoneless, standalone components, signals)
-web/proxy.conf.json                 dev proxy: /api -> http://localhost:5080
+web/proxy.conf.json                 dev proxy: /api and /hubs (WebSockets) -> http://localhost:5080
 web/src/app/landing                 landing page: create or join
 web/src/app/create-room-form        create-room form
 web/src/app/join-form               join form (typed code, or the code from the room URL)
-web/src/app/room                    read-only room page (/r/<code>)
-web/src/app/rooms                   API client, models, error mapping, in-memory session store
+web/src/app/room                    room page (/r/<code>): participants and live status
+web/src/app/rooms                   API client, models, error mapping, in-memory session store,
+                                    SignalR wrapper (room-hub) and live room state (room-live)
 ```
 
 ## Continuous integration

@@ -2,10 +2,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using PlanningPoker.Api.Rooms;
 using PlanningPoker.Api.Tests.Persistence;
 using PlanningPoker.Domain.Rooms;
@@ -50,6 +53,12 @@ internal sealed class ApiHarness : IAsyncDisposable
         return Start(builder.ConnectionString, environment);
     }
 
+    /// <summary>A second API process-in-miniature over a database that already exists (for restart behaviour).</summary>
+    public static ApiHarness StartOn(string connectionString, string environment = "Development")
+    {
+        return Start(connectionString, environment);
+    }
+
     private static ApiHarness Start(string connectionString, string environment)
     {
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -72,6 +81,49 @@ internal sealed class ApiHarness : IAsyncDisposable
             AllowAutoRedirect = false,
             BaseAddress = baseAddress ?? new Uri("http://localhost"),
         });
+    }
+
+    /// <summary>
+    /// A hub client for <c>/hubs/room</c> that talks to the in-process server. The credential is sent the way a
+    /// browser (cookie) or another client (bearer) would; pass null to connect without one.
+    /// </summary>
+    public HubConnection CreateHubConnection(
+        string code,
+        string? token,
+        HttpTransportType transport = HttpTransportType.LongPolling,
+        bool bearer = false)
+    {
+        var server = _factory.Server;
+        (string Name, string Value)? credential = token is null
+            ? null
+            : bearer ? ("Authorization", $"Bearer {token}") : ("Cookie", $"pp_{code}={token}");
+        return new HubConnectionBuilder()
+            .WithUrl(
+                new Uri(server.BaseAddress, $"/hubs/room?room={code}"),
+                options =>
+                {
+                    options.Transports = transport;
+                    options.HttpMessageHandlerFactory = _ => server.CreateHandler();
+                    options.WebSocketFactory = (context, cancellationToken) =>
+                    {
+                        var socketClient = server.CreateWebSocketClient();
+                        socketClient.ConfigureRequest = request =>
+                        {
+                            if (credential is { } header)
+                            {
+                                request.Headers[header.Name] = header.Value;
+                            }
+                        };
+                        return new ValueTask<System.Net.WebSockets.WebSocket>(
+                            socketClient.ConnectAsync(context.Uri, cancellationToken));
+                    };
+                    if (credential is { } header)
+                    {
+                        options.Headers[header.Name] = header.Value;
+                    }
+                })
+            .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+            .Build();
     }
 
     public PlanningPokerDbContext CreateDbContext() => SqlServerFixture.CreateContext(ConnectionString);

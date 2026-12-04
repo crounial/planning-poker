@@ -1,5 +1,6 @@
 import { ComponentFixture } from '@angular/core/testing';
-import { ParticipantSession, RoomSnapshot } from '../app/rooms/models';
+import { ParticipantInfo, ParticipantSession, RoomSnapshot } from '../app/rooms/models';
+import { HubConnectionFactory, HubConnectionLike } from '../app/rooms/room-hub';
 
 /** Types into a text/password input the way a user would, so Angular forms see it. */
 export function typeInto(root: HTMLElement, selector: string, value: string): void {
@@ -90,4 +91,98 @@ export async function settle(fixture: ComponentFixture<unknown>): Promise<void> 
   await fixture.whenStable();
   await tick();
   await fixture.whenStable();
+}
+
+/** A stand-in for a SignalR connection: the test pushes server events with `emit` and drops the link with `lose`. */
+export class FakeHub implements HubConnectionLike {
+  readonly handlers = new Map<string, (...args: unknown[]) => void>();
+  started = 0;
+  stopped = 0;
+  failStart = false;
+
+  private reconnecting: ((error?: Error) => void) | null = null;
+  private reconnected: ((connectionId?: string) => void) | null = null;
+  private closed: ((error?: Error) => void) | null = null;
+
+  on(methodName: string, handler: (...args: unknown[]) => void): void {
+    // SignalR matches event names case-insensitively.
+    this.handlers.set(methodName.toLowerCase(), handler);
+  }
+
+  onreconnecting(handler: (error?: Error) => void): void {
+    this.reconnecting = handler;
+  }
+
+  onreconnected(handler: (connectionId?: string) => void): void {
+    this.reconnected = handler;
+  }
+
+  onclose(handler: (error?: Error) => void): void {
+    this.closed = handler;
+  }
+
+  start(): Promise<void> {
+    this.started++;
+    return this.failStart ? Promise.reject(new Error('refused')) : Promise.resolve();
+  }
+
+  stop(): Promise<void> {
+    this.stopped++;
+    return Promise.resolve();
+  }
+
+  /** Delivers a server push, for example `emit('snapshot', snapshot)`. */
+  emit(eventName: string, ...args: unknown[]): void {
+    const handler = this.handlers.get(eventName.toLowerCase());
+    if (!handler) {
+      throw new Error(`Nothing is listening for ${eventName}`);
+    }
+    handler(...args);
+  }
+
+  dropAndRetry(): void {
+    this.reconnecting?.(new Error('lost'));
+  }
+
+  recover(): void {
+    this.reconnected?.('new-connection');
+  }
+
+  giveUp(): void {
+    this.closed?.(new Error('closed'));
+  }
+}
+
+/** A hub factory that records what it was asked to connect to. */
+export function fakeHubFactory(): {
+  factory: HubConnectionFactory;
+  created: { code: string; hub: FakeHub }[];
+  last: () => FakeHub;
+} {
+  const created: { code: string; hub: FakeHub }[] = [];
+  return {
+    factory: (code) => {
+      const hub = new FakeHub();
+      created.push({ code, hub });
+      return hub;
+    },
+    created,
+    last: () => {
+      const entry = created.at(-1);
+      if (!entry) {
+        throw new Error('No hub connection was created');
+      }
+      return entry.hub;
+    },
+  };
+}
+
+/** One participant for building snapshots in tests. */
+export function person(
+  id: string,
+  displayName: string,
+  isConnected: boolean,
+  joinedAt = '2026-12-04T03:00:00+00:00',
+): ParticipantInfo {
+  return { id, displayName, role: 'Voter', isConnected, joinedAt };
 }

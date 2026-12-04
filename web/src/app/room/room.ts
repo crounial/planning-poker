@@ -1,10 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Observable, catchError, map, of } from 'rxjs';
 import { JoinForm } from '../join-form/join-form';
 import { ApiError } from '../rooms/api-error';
-import { RoomSnapshot } from '../rooms/models';
+import { ParticipantInfo, RoomSnapshot } from '../rooms/models';
+import { RoomLive } from '../rooms/room-live';
 import { RoomsApi, normalizeCode } from '../rooms/rooms-api';
 import { SessionStore } from '../rooms/session-store';
 
@@ -30,10 +40,12 @@ function toState(error: ApiError): RoomState {
   imports: [JoinForm, RouterLink],
   templateUrl: './room.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  providers: [RoomLive],
 })
 export class RoomPage {
   private readonly api = inject(RoomsApi);
   private readonly sessionStore = inject(SessionStore);
+  protected readonly live = inject(RoomLive);
 
   /** Bound from the `/r/:code` route parameter. */
   readonly code = input.required<string>();
@@ -48,6 +60,25 @@ export class RoomPage {
   /** Undefined while the first load is in flight. */
   protected readonly state = computed<RoomState | undefined>(() => this.room.value());
 
+  /** The room as last pushed over the live connection, else what the REST call returned. */
+  protected readonly view = computed<RoomSnapshot | null>(() => {
+    const current = this.state();
+    if (current?.kind !== 'ready') {
+      return null;
+    }
+    const pushed = this.live.snapshot();
+    return pushed !== null && pushed.room.code === current.snapshot.room.code
+      ? pushed
+      : current.snapshot;
+  });
+
+  protected readonly online = computed<ParticipantInfo[]>(
+    () => this.view()?.participants.filter((p) => p.isConnected) ?? [],
+  );
+  protected readonly offline = computed<ParticipantInfo[]>(
+    () => this.view()?.participants.filter((p) => !p.isConnected) ?? [],
+  );
+
   protected readonly issued = computed(() => {
     const session = this.sessionStore.latest();
     return session !== null && session.code === this.normalizedCode() ? session : null;
@@ -55,12 +86,31 @@ export class RoomPage {
 
   protected readonly feedback = signal<string | null>(null);
 
+  constructor() {
+    // Go live once the room has loaded; drop the connection when it is not showing a room.
+    effect(() => {
+      const current = this.state();
+      const code = this.normalizedCode();
+      untracked(() => {
+        if (current?.kind === 'ready') {
+          this.live.start(code, current.snapshot);
+        } else if (current !== undefined) {
+          this.live.stop();
+        }
+      });
+    });
+  }
+
   protected reload(): void {
     this.room.reload();
   }
 
   protected onJoined(): void {
     this.room.reload();
+  }
+
+  protected reconnect(): void {
+    this.live.reconnect();
   }
 
   protected dismissToken(): void {

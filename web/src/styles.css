@@ -374,3 +374,53 @@ button:disabled {
 .read-only-note {
   margin-top: 2rem;
 }
+
+/* Live presence */
+:root {
+  --online: #1a7f45;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --online: #5fd08d;
+  }
+}
+
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  box-sizing: border-box;
+}
+
+.dot-online,
+.live-status[data-status='live'] .dot {
+  background: var(--online);
+  border-color: var(--online);
+}
+
+.live-status[data-status='reconnecting'] .dot,
+.live-status[data-status='connecting'] .dot {
+  border-color: var(--accent);
+}
+
+.live-status[data-status='offline'] .dot {
+  border-color: var(--danger-border);
+}
+
+.live-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 1rem 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.participants-offline li {
+  color: var(--muted);
+}

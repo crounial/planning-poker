@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.SignalR;
+using PlanningPoker.Api.Realtime;
 using PlanningPoker.Domain.Rooms;
 
 namespace PlanningPoker.Api.Rooms;
@@ -67,6 +69,7 @@ internal static class RoomEndpoints
         string code,
         JoinRoomRequest? request,
         RoomService rooms,
+        IHubContext<RoomHub, IRoomClient> hub,
         HttpContext http,
         CancellationToken cancellationToken)
     {
@@ -81,6 +84,9 @@ internal static class RoomEndpoints
             case JoinStatus.Joined:
                 var roomCode = JoinCode.Normalize(code);
                 ParticipantAuth.IssueCookie(http.Response, roomCode, outcome.Token!);
+                var joined = outcome.Participant!;
+                await hub.Clients.Group(RoomGroups.Name(joined.RoomId)).ParticipantJoined(
+                    new ParticipantInfo(joined.Id, joined.DisplayName, joined.Role, joined.IsConnected, joined.JoinedAt));
                 return TypedResults.Created(
                     $"/api/rooms/{roomCode}",
                     ToSession(roomCode, outcome.Participant!, outcome.Token!));

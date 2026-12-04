@@ -2,9 +2,12 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { HUB_CONNECTION_FACTORY } from '../rooms/room-hub';
 import { SessionStore } from '../rooms/session-store';
 import {
   click,
+  fakeHubFactory,
+  person,
   session,
   settle,
   snapshot,
@@ -13,12 +16,14 @@ import {
   tick,
   typeInto,
 } from '../../testing/test-helpers';
+import { RoomSnapshot } from '../rooms/models';
 import { RoomPage } from './room';
 
 describe('RoomPage', () => {
   let http: HttpTestingController;
   let fixture: ComponentFixture<RoomPage>;
   let root: HTMLElement;
+  let hubs: ReturnType<typeof fakeHubFactory>;
 
   async function open(code = 'ABC234'): Promise<void> {
     fixture = TestBed.createComponent(RoomPage);
@@ -35,8 +40,14 @@ describe('RoomPage', () => {
   }
 
   beforeEach(() => {
+    hubs = fakeHubFactory();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: HUB_CONNECTION_FACTORY, useValue: hubs.factory },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
   });
@@ -54,7 +65,14 @@ describe('RoomPage', () => {
 
   it('renders the room, who you are, and the participants', async () => {
     await open();
-    await flushSnapshot();
+    http.expectOne('/api/rooms/ABC234').flush({
+      ...snapshot,
+      participants: [
+        person('p-1', 'Ada', true),
+        { ...person('p-2', 'Grace', true), role: 'Voter' },
+      ],
+    });
+    await settle(fixture);
 
     expect(root.querySelector('h1')?.textContent).toContain('Sprint 42');
     expect(root.querySelector('.code-large')?.textContent).toContain('ABC234');
@@ -64,10 +82,10 @@ describe('RoomPage', () => {
     const people = [...root.querySelectorAll('.participants li')].map((li) => li.textContent);
     expect(people).toHaveLength(2);
     expect(people[0]).toContain('Ada');
-    expect(people[0]).toContain('Facilitator');
     expect(people[1]).toContain('Grace');
     expect(people[1]).toContain('you');
-    expect(root.querySelector('#participants-heading')?.textContent).toContain('(2)');
+    expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
+    expect(root.querySelector('#offline-heading')).toBeNull();
   });
 
   it('shows custom cards and an empty story list', async () => {
@@ -216,6 +234,119 @@ describe('RoomPage', () => {
       await settle(fixture);
 
       expect(text(fixture)).toContain('Copy is not available here');
+    });
+  });
+
+  describe('live updates', () => {
+    const roomWith = (participants = snapshot.participants): RoomSnapshot => ({
+      ...snapshot,
+      participants,
+    });
+
+    async function openLive(
+      participants = [person('p-1', 'Ada', true), person('p-2', 'Grace', true)],
+    ) {
+      await open();
+      http.expectOne('/api/rooms/ABC234').flush(roomWith(participants));
+      await settle(fixture);
+    }
+
+    it('connects to the room hub once the room has loaded, and says it is live', async () => {
+      await openLive();
+
+      expect(hubs.created.map((c) => c.code)).toEqual(['ABC234']);
+      expect(text(fixture)).toContain('Live');
+    });
+
+    it('does not connect when the visitor must join first or the room does not exist', async () => {
+      await open();
+      http
+        .expectOne('/api/rooms/ABC234')
+        .flush({ title: 'Not a participant' }, { status: 401, statusText: 'Unauthorized' });
+      await settle(fixture);
+
+      expect(hubs.created).toEqual([]);
+    });
+
+    it('shows a participant who joins, without a refresh', async () => {
+      await openLive([person('p-2', 'Grace', true)]);
+
+      hubs
+        .last()
+        .emit('participantJoined', person('p-3', 'Linus', false, '2026-12-04T03:05:00+00:00'));
+      await settle(fixture);
+
+      expect(text(fixture)).toContain('Linus');
+      expect(root.querySelector('#offline-heading')?.textContent).toContain('Offline (1)');
+      expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Linus joined');
+    });
+
+    it('moves a participant between Online and Offline as they connect and disconnect', async () => {
+      await openLive();
+      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
+
+      hubs.last().emit('presenceChanged', { participantId: 'p-1', isConnected: false, at: 'x' });
+      await settle(fixture);
+
+      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (1)');
+      expect(root.querySelector('#offline-heading')?.textContent).toContain('Offline (1)');
+      expect(root.querySelector('.participants-offline')?.textContent).toContain('Ada');
+      expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Ada is offline');
+
+      hubs.last().emit('presenceChanged', { participantId: 'p-1', isConnected: true, at: 'y' });
+      await settle(fixture);
+
+      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
+      expect(root.querySelector('#offline-heading')).toBeNull();
+    });
+
+    it('replaces what it shows with the snapshot the server pushes', async () => {
+      await openLive([person('p-2', 'Grace', false)]);
+      expect(text(fixture)).toContain('Nobody is connected right now.');
+
+      hubs
+        .last()
+        .emit('snapshot', roomWith([person('p-1', 'Ada', true), person('p-2', 'Grace', true)]));
+      await settle(fixture);
+
+      expect(text(fixture)).not.toContain('Nobody is connected');
+      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
+    });
+
+    it('tells the user when the connection drops, and offers to reconnect', async () => {
+      await openLive();
+
+      hubs.last().dropAndRetry();
+      await settle(fixture);
+      expect(text(fixture)).toContain('Trying to reconnect');
+
+      hubs.last().giveUp();
+      await settle(fixture);
+      expect(text(fixture)).toContain('will not update');
+
+      click(root, '.live-status button');
+      await settle(fixture);
+
+      expect(hubs.created).toHaveLength(2);
+      expect(text(fixture)).toContain('Live');
+    });
+
+    it('closes the connection when the page is left', async () => {
+      await openLive();
+      const hub = hubs.last();
+
+      fixture.destroy();
+
+      expect(hub.stopped).toBe(1);
+    });
+
+    it('does not use the token or any browser storage for the connection', async () => {
+      TestBed.inject(SessionStore).remember(session);
+      await openLive();
+
+      expect(hubs.created.map((c) => c.code)).toEqual(['ABC234']);
+      expect(window.localStorage.length).toBe(0);
+      expect(window.sessionStorage.length).toBe(0);
     });
   });
 });
