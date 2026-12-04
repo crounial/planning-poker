@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -251,6 +252,103 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         Assert.All(snapshot.Participants, p => Assert.True(p.IsConnected));
     }
 
+    // ---------------------------------------------------------------------- voting
+
+    [Fact]
+    public async Task A_vote_is_pushed_to_the_room_as_who_voted_and_never_which_card()
+    {
+        await using var api = await ApiHarness.StartAsync(sql);
+        using var client = api.CreateClient();
+        var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        var grace = await JoinAsync(api, ada.Code, "Grace");
+        await using var adaConnection = api.CreateHubConnection(ada.Code, ada.Token);
+        using var adaEvents = new Events(adaConnection);
+        await adaConnection.StartAsync(Token);
+        await adaEvents.NextAsync<RoomSnapshot>("Snapshot");
+
+        using var graceClient = api.CreateClientFor(grace);
+        using var response = await ApiHarness.VoteAsync(graceClient, ada.Code, "13", Token);
+        response.EnsureSuccessStatusCode();
+
+        var cast = await adaEvents.NextAsync<VoteCastEvent>("VoteCast");
+        Assert.Equal(grace.ParticipantId, cast.ParticipantId);
+        var raw = Assert.Single(adaEvents.Raw);
+        using var json = JsonDocument.Parse(raw);
+        var names = json.RootElement.EnumerateObject().Select(property => property.Name).Order().ToArray();
+        Assert.Equal(["participantId", "round", "storyId"], names);
+    }
+
+    [Fact]
+    public async Task The_reveal_is_pushed_to_everyone_in_the_room_with_every_card()
+    {
+        await using var api = await ApiHarness.StartAsync(sql);
+        using var client = api.CreateClient();
+        var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        var grace = await JoinAsync(api, ada.Code, "Grace");
+        var elsewhere = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        using var graceEvents = new Events(graceConnection);
+        await graceConnection.StartAsync(Token);
+        await graceEvents.NextAsync<RoomSnapshot>("Snapshot");
+        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere.Token);
+        using var otherEvents = new Events(otherConnection);
+        await otherConnection.StartAsync(Token);
+        using var adaClient = api.CreateClientFor(ada);
+        using var graceClient = api.CreateClientFor(grace);
+        (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
+        (await ApiHarness.VoteAsync(graceClient, ada.Code, "8", Token)).EnsureSuccessStatusCode();
+
+        (await ApiHarness.RevealAsync(adaClient, ada.Code, Token)).EnsureSuccessStatusCode();
+
+        var revealed = await graceEvents.NextAsync<RevealedResult>("Revealed");
+        Assert.Equal(
+            [("Ada", "5"), ("Grace", "8")],
+            revealed.Votes.Select(v => (v.DisplayName, v.Card)).OrderBy(v => v.DisplayName, StringComparer.Ordinal));
+        Assert.Equal(6.5m, revealed.Stats.Average);
+        await otherEvents.ExpectNoneAsync("Revealed");
+    }
+
+    [Fact]
+    public async Task A_client_that_connects_mid_round_gets_who_has_voted_and_its_own_card_but_not_others()
+    {
+        await using var api = await ApiHarness.StartAsync(sql);
+        using var client = api.CreateClient();
+        var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        var grace = await JoinAsync(api, ada.Code, "Grace");
+        using var adaClient = api.CreateClientFor(ada);
+        using var graceClient = api.CreateClientFor(grace);
+        (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
+        (await ApiHarness.VoteAsync(graceClient, ada.Code, "8", Token)).EnsureSuccessStatusCode();
+
+        await using var connection = api.CreateHubConnection(ada.Code, grace.Token);
+        using var events = new Events(connection);
+        await connection.StartAsync(Token);
+        var snapshot = await events.NextAsync<RoomSnapshot>("Snapshot");
+
+        Assert.Equal("8", snapshot.You.Vote);
+        Assert.All(snapshot.Participants, p => Assert.True(p.HasVoted));
+        Assert.Null(snapshot.Result);
+    }
+
+    [Fact]
+    public async Task A_client_that_connects_after_the_reveal_gets_the_result_in_its_snapshot()
+    {
+        await using var api = await ApiHarness.StartAsync(sql);
+        using var client = api.CreateClient();
+        var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        using var adaClient = api.CreateClientFor(ada);
+        (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
+        (await ApiHarness.RevealAsync(adaClient, ada.Code, Token)).EnsureSuccessStatusCode();
+
+        await using var connection = api.CreateHubConnection(ada.Code, ada.Token);
+        using var events = new Events(connection);
+        await connection.StartAsync(Token);
+        var snapshot = await events.NextAsync<RoomSnapshot>("Snapshot");
+
+        Assert.Equal([("Ada", "5")], snapshot.Result!.Votes.Select(v => (v.DisplayName, v.Card)));
+        Assert.Equal(StoryStatus.Revealed, snapshot.Stories.Single().Status);
+    }
+
     // --------------------------------------------------------------------- restart
 
     [Fact]
@@ -288,16 +386,26 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     /// <summary>Collects every server push so a test can wait for one, or check that none arrived.</summary>
     private sealed class Events : IDisposable
     {
-        private static readonly string[] _names = ["Snapshot", "ParticipantJoined", "PresenceChanged"];
+        private static readonly string[] _names = ["Snapshot", "ParticipantJoined", "PresenceChanged", "VoteCast", "Revealed"];
 
         private readonly Channel<(string Name, object Payload)> _channel = Channel.CreateUnbounded<(string, object)>();
         private readonly List<IDisposable> _subscriptions = [];
+
+        /// <summary>The exact JSON of every VoteCast push, to check it carries no card.</summary>
+        public List<string> Raw { get; } = [];
 
         public Events(HubConnection connection)
         {
             _subscriptions.Add(connection.On<RoomSnapshot>("Snapshot", p => Add("Snapshot", p)));
             _subscriptions.Add(connection.On<ParticipantInfo>("ParticipantJoined", p => Add("ParticipantJoined", p)));
             _subscriptions.Add(connection.On<PresenceChange>("PresenceChanged", p => Add("PresenceChanged", p)));
+            _subscriptions.Add(connection.On<RevealedResult>("Revealed", p => Add("Revealed", p)));
+            _subscriptions.Add(connection.On<JsonElement>("VoteCast", p =>
+            {
+                // Keep the exact JSON as well as the typed event, so a test can check what is on the wire.
+                Raw.Add(p.GetRawText());
+                Add("VoteCast", p.Deserialize<VoteCastEvent>(ApiHarness.Json)!);
+            }));
             Assert.NotEmpty(_names);
         }
 

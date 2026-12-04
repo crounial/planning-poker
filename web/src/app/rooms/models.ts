@@ -1,4 +1,4 @@
-// Shapes of the chunk 3 rooms API (see README "Rooms API"). Enum values are the API's strings.
+// Shapes of the rooms and voting API (see README "Rooms API" and "Voting API"). Enum values are the API's strings.
 
 export type DeckKind = 'Fibonacci' | 'TShirt' | 'Custom';
 export type ParticipantRole = 'Facilitator' | 'Voter' | 'Observer';
@@ -40,12 +40,16 @@ export interface RoomInfo {
   hasPassphrase: boolean;
   createdAt: string;
   closedAt: string | null;
+  /** Labels of this room's cards, in display order. */
+  cards: string[];
 }
 
 export interface YouInfo {
   participantId: string;
   displayName: string;
   role: ParticipantRole;
+  /** Your own card for the current round, or null. Nobody else's card is ever sent before the reveal. */
+  vote: string | null;
 }
 
 export interface ParticipantInfo {
@@ -54,6 +58,8 @@ export interface ParticipantInfo {
   role: ParticipantRole;
   isConnected: boolean;
   joinedAt: string;
+  /** Whether they have a card in for the current round (never which card). */
+  hasVoted: boolean;
 }
 
 export interface StoryInfo {
@@ -62,6 +68,7 @@ export interface StoryInfo {
   status: StoryStatus;
   sortOrder: number;
   currentRound: number;
+  finalEstimate: string | null;
 }
 
 export interface RoomSnapshot {
@@ -69,4 +76,49 @@ export interface RoomSnapshot {
   you: YouInfo;
   participants: ParticipantInfo[];
   stories: StoryInfo[];
+  /** The story being estimated, or null. */
+  currentStoryId: string | null;
+  /** Present once the current story is revealed. */
+  result: RevealedResult | null;
+}
+
+export type Consensus = 'None' | 'Full' | 'Near';
+
+export interface CardCount {
+  card: string;
+  count: number;
+}
+
+export interface VoteStats {
+  count: number;
+  /** Votes per card in deck order; cards nobody chose are left out. */
+  distribution: CardCount[];
+  numericCount: number;
+  /** Null when no vote was a number (for example a T-shirt deck). */
+  average: number | null;
+  median: number | null;
+  consensus: Consensus;
+  consensusCard: string | null;
+  nearCards: string[];
+}
+
+export interface RevealedVote {
+  participantId: string;
+  displayName: string;
+  card: string;
+}
+
+export interface RevealedResult {
+  storyId: string;
+  round: number;
+  votes: RevealedVote[];
+  stats: VoteStats;
+  finalEstimate: string | null;
+}
+
+/** Pushed when someone votes: who, never which card. */
+export interface VoteCastEvent {
+  participantId: string;
+  storyId: string;
+  round: number;
 }

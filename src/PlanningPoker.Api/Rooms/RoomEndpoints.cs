@@ -86,7 +86,7 @@ internal static class RoomEndpoints
                 ParticipantAuth.IssueCookie(http.Response, roomCode, outcome.Token!);
                 var joined = outcome.Participant!;
                 await hub.Clients.Group(RoomGroups.Name(joined.RoomId)).ParticipantJoined(
-                    new ParticipantInfo(joined.Id, joined.DisplayName, joined.Role, joined.IsConnected, joined.JoinedAt));
+                    new ParticipantInfo(joined.Id, joined.DisplayName, joined.Role, joined.IsConnected, joined.JoinedAt, HasVoted: false));
                 return TypedResults.Created(
                     $"/api/rooms/{roomCode}",
                     ToSession(roomCode, outcome.Participant!, outcome.Token!));
@@ -118,30 +118,17 @@ internal static class RoomEndpoints
         HttpContext http,
         CancellationToken cancellationToken)
     {
-        var room = await rooms.FindRoomAsync(code, cancellationToken);
-        if (room is null)
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
         {
-            return RoomNotFound();
-        }
-
-        var token = ParticipantAuth.ReadToken(http.Request, room.Code);
-        var participant = await rooms.AuthenticateAsync(room, token, cancellationToken);
-        if (participant is null)
-        {
-            http.Response.Headers.WWWAuthenticate = "Bearer";
-            return TypedResults.Problem(
-                title: "Not a participant",
-                detail: "Join the room first, or send the participant token you were given.",
-                statusCode: StatusCodes.Status401Unauthorized);
+            return problem!;
         }
 
         return TypedResults.Ok(await rooms.BuildSnapshotAsync(room, participant, cancellationToken));
     }
 
-    private static ProblemHttpResult RoomNotFound() => TypedResults.Problem(
-        title: "Room not found",
-        detail: "No room has that code.",
-        statusCode: StatusCodes.Status404NotFound);
+    private static ProblemHttpResult RoomNotFound() => RoomAccess.RoomNotFound();
 
     private static ParticipantSessionResponse ToSession(string code, Participant participant, string token) =>
         new(code, participant.Id, participant.DisplayName, participant.Role, token);

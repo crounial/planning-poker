@@ -6,7 +6,7 @@ import { RoomLive } from './room-live';
 
 const initial: RoomSnapshot = {
   ...snapshot,
-  you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator' },
+  you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
   participants: [person('p-1', 'Ada', false, '2026-12-04T03:00:00+00:00')],
 };
 
@@ -188,5 +188,84 @@ describe('RoomLive', () => {
     TestBed.resetTestingModule();
 
     expect(hub.stopped).toBe(1);
+  });
+
+  describe('voting', () => {
+    const voting: RoomSnapshot = {
+      ...initial,
+      participants: [person('p-1', 'Ada', true), person('p-2', 'Grace', true)],
+    };
+    const result = {
+      storyId: 's-1',
+      round: 1,
+      votes: [{ participantId: 'p-1', displayName: 'Ada', card: 'M' }],
+      stats: {
+        count: 1,
+        distribution: [{ card: 'M', count: 1 }],
+        numericCount: 0,
+        average: null,
+        median: null,
+        consensus: 'None' as const,
+        consensusCard: null,
+        nearCards: [],
+      },
+      finalEstimate: null,
+    };
+
+    it('marks who voted when a vote is pushed, once, and never touches a card', () => {
+      live.start('ABC234', voting);
+
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
+
+      const [ada, grace] = live.snapshot()?.participants ?? [];
+      expect(ada.hasVoted).toBe(false);
+      expect(grace.hasVoted).toBe(true);
+      expect(live.snapshot()?.you.vote).toBeNull();
+      expect(live.announcement()).toBe('Grace voted');
+    });
+
+    it('ignores a vote for another story, for an unknown person, or after the reveal', () => {
+      live.start('ABC234', voting);
+
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 'other', round: 1 });
+      hubs.last().emit('voteCast', { participantId: 'nobody', storyId: 's-1', round: 1 });
+      expect(live.snapshot()?.participants.some((p) => p.hasVoted)).toBe(false);
+
+      hubs.last().emit('revealed', result);
+      hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
+      expect(live.snapshot()?.participants.some((p) => p.hasVoted)).toBe(false);
+    });
+
+    it('remembers your own card and that you have voted', () => {
+      live.start('ABC234', voting);
+
+      live.recordMyVote('8');
+
+      expect(live.snapshot()?.you.vote).toBe('8');
+      expect(live.snapshot()?.participants.find((p) => p.id === 'p-1')?.hasVoted).toBe(true);
+      expect(live.snapshot()?.participants.find((p) => p.id === 'p-2')?.hasVoted).toBe(false);
+    });
+
+    it('stores a revealed round, marks the story revealed, and applies it only once', () => {
+      live.start('ABC234', voting);
+
+      hubs.last().emit('revealed', { ...result, finalEstimate: 'M' });
+      const first = live.snapshot();
+      live.applyRevealed({ ...result, finalEstimate: 'M' });
+
+      expect(first?.result?.votes).toHaveLength(1);
+      expect(first?.stories[0].status).toBe('Revealed');
+      expect(first?.stories[0].finalEstimate).toBe('M');
+      expect(live.snapshot()).toBe(first);
+      expect(live.announcement()).toBe('The cards were revealed');
+    });
+
+    it('does nothing with votes or reveals before it is started', () => {
+      live.recordMyVote('8');
+      live.applyRevealed(result);
+
+      expect(live.snapshot()).toBeNull();
+    });
   });
 });

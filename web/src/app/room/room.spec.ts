@@ -88,16 +88,14 @@ describe('RoomPage', () => {
     expect(root.querySelector('#offline-heading')).toBeNull();
   });
 
-  it('shows custom cards and an empty story list', async () => {
+  it('shows the room deck as cards to pick from, and the current story', async () => {
     await open();
     await flushSnapshot();
 
-    expect([...root.querySelectorAll('.chips li')].map((li) => li.textContent)).toEqual([
-      'S',
-      'M',
-      'L',
-    ]);
-    expect(text(fixture)).toContain('No stories yet.');
+    expect(
+      [...root.querySelectorAll('.poker-card')].map((button) => button.textContent?.trim()),
+    ).toEqual(['S', 'M', 'L']);
+    expect(root.querySelector('#board-heading')?.textContent).toContain('Story 1');
   });
 
   it('lists stories when there are some', async () => {
@@ -105,7 +103,15 @@ describe('RoomPage', () => {
     http.expectOne('/api/rooms/ABC234').flush({
       ...snapshot,
       stories: [
-        { id: 's1', title: 'Login page', status: 'Pending', sortOrder: 1, currentRound: 1 },
+        ...snapshot.stories,
+        {
+          id: 's2',
+          title: 'Login page',
+          status: 'Pending',
+          sortOrder: 2,
+          currentRound: 1,
+          finalEstimate: null,
+        },
       ],
     });
     await settle(fixture);
@@ -347,6 +353,176 @@ describe('RoomPage', () => {
       expect(hubs.created.map((c) => c.code)).toEqual(['ABC234']);
       expect(window.localStorage.length).toBe(0);
       expect(window.sessionStorage.length).toBe(0);
+    });
+  });
+
+  describe('voting', () => {
+    const everyone = [
+      { ...person('p-1', 'Ada', true), role: 'Facilitator' as const },
+      person('p-2', 'Grace', true),
+    ];
+
+    async function openVoting(overrides: Partial<RoomSnapshot> = {}): Promise<void> {
+      await open();
+      http
+        .expectOne('/api/rooms/ABC234')
+        .flush({ ...snapshot, participants: everyone, ...overrides });
+      await settle(fixture);
+    }
+
+    const buttonFor = (card: string): HTMLButtonElement =>
+      [...root.querySelectorAll<HTMLButtonElement>('.poker-card')].find(
+        (button) => button.textContent?.trim() === card,
+      ) as HTMLButtonElement;
+
+    it('sends the card you pick and shows it as picked', async () => {
+      await openVoting();
+
+      buttonFor('M').click();
+      const request = http.expectOne('/api/rooms/ABC234/votes');
+      expect(request.request.method).toBe('POST');
+      expect(request.request.body).toEqual({ card: 'M' });
+      request.flush(null, { status: 204, statusText: 'No Content' });
+      await settle(fixture);
+
+      expect(buttonFor('M').getAttribute('aria-pressed')).toBe('true');
+      expect(buttonFor('L').getAttribute('aria-pressed')).toBe('false');
+      expect(text(fixture)).toContain('You picked M');
+      expect(text(fixture)).toContain('1 of 2 have voted');
+    });
+
+    it('shows who has voted when the hub says so, and never a card', async () => {
+      await openVoting();
+      expect(text(fixture)).toContain('0 of 2 have voted');
+
+      hubs.last().emit('voteCast', { participantId: 'p-1', storyId: 's-1', round: 1 });
+      await settle(fixture);
+
+      expect(text(fixture)).toContain('1 of 2 have voted');
+      const rows = [...root.querySelectorAll('.votes li')].map((li) => li.textContent);
+      expect(rows[0]).toContain('Ada');
+      expect(rows[0]).toContain('Voted');
+      expect(rows[1]).toContain('Waiting');
+      expect(root.querySelector('.vote-card')).toBeNull();
+      expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Ada voted');
+    });
+
+    it('lets only the facilitator reveal, and shows every card with the statistics', async () => {
+      await openVoting({
+        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: 'M' },
+        participants: everyone.map((p) => ({ ...p, hasVoted: true })),
+      });
+      expect(text(fixture)).toContain('2 of 2 have voted');
+
+      click(root, 'button.primary');
+      const request = http.expectOne('/api/rooms/ABC234/reveal');
+      expect(request.request.method).toBe('POST');
+      request.flush({
+        storyId: 's-1',
+        round: 1,
+        votes: [
+          { participantId: 'p-1', displayName: 'Ada', card: 'M' },
+          { participantId: 'p-2', displayName: 'Grace', card: 'M' },
+        ],
+        stats: {
+          count: 2,
+          distribution: [{ card: 'M', count: 2 }],
+          numericCount: 0,
+          average: null,
+          median: null,
+          consensus: 'Full',
+          consensusCard: 'M',
+          nearCards: [],
+        },
+        finalEstimate: null,
+      });
+      await settle(fixture);
+
+      expect(root.querySelector('button.primary')).toBeNull();
+      expect(root.querySelector('.deck')).toBeNull();
+      expect([...root.querySelectorAll('.vote-card')].map((c) => c.textContent)).toEqual([
+        'M',
+        'M',
+      ]);
+      expect(root.querySelector('.consensus-full')?.textContent).toContain('everyone chose M');
+      expect(root.querySelector('.round-tag')?.textContent).toContain('Revealed');
+    });
+
+    it('shows the revealed cards to everyone when the hub pushes the reveal', async () => {
+      await openVoting();
+
+      hubs.last().emit('revealed', {
+        storyId: 's-1',
+        round: 1,
+        votes: [
+          { participantId: 'p-1', displayName: 'Ada', card: 'S' },
+          { participantId: 'p-2', displayName: 'Grace', card: 'L' },
+        ],
+        stats: {
+          count: 2,
+          distribution: [
+            { card: 'S', count: 1 },
+            { card: 'L', count: 1 },
+          ],
+          numericCount: 0,
+          average: null,
+          median: null,
+          consensus: 'None',
+          consensusCard: null,
+          nearCards: [],
+        },
+        finalEstimate: null,
+      });
+      await settle(fixture);
+
+      expect([...root.querySelectorAll('.vote-card')].map((c) => c.textContent)).toEqual([
+        'S',
+        'L',
+      ]);
+      expect(root.querySelector('.consensus-none')).not.toBeNull();
+      expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('revealed');
+    });
+
+    it('hides the Reveal button from voters and the cards from observers', async () => {
+      await openVoting();
+      expect(root.querySelector('button.primary')).toBeNull();
+      expect(text(fixture)).toContain('The facilitator reveals the cards');
+
+      hubs.last().emit('snapshot', {
+        ...snapshot,
+        you: { ...snapshot.you, role: 'Observer' },
+        participants: everyone,
+      });
+      await settle(fixture);
+
+      expect(root.querySelector('.deck')).toBeNull();
+      expect(text(fixture)).toContain('You are observing');
+    });
+
+    it('explains a failed vote', async () => {
+      await openVoting();
+
+      buttonFor('S').click();
+      http
+        .expectOne('/api/rooms/ABC234/votes')
+        .flush(
+          { title: 'Conflict', detail: 'Voting on this story has finished.' },
+          { status: 409, statusText: 'Conflict' },
+        );
+      await settle(fixture);
+
+      expect(root.querySelector('.alert')?.textContent).toContain(
+        'Voting on this story has finished',
+      );
+      expect(buttonFor('S').getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('shows nothing to vote on when the room has no current story', async () => {
+      await openVoting({ stories: [], currentStoryId: null });
+
+      expect(root.querySelector('.deck')).toBeNull();
+      expect(text(fixture)).toContain('No story is being estimated.');
+      expect(text(fixture)).toContain('No stories yet.');
     });
   });
 });

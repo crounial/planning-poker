@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Voting;
 using PlanningPoker.Infrastructure.Persistence;
 
 namespace PlanningPoker.Api.Rooms;
@@ -20,6 +21,8 @@ internal sealed record CreatedRoom(Room Room, Participant Facilitator, string To
 
 internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
 {
+    public const string DefaultStoryTitle = "Story 1";
+
     private const int MaxCodeAttempts = 5;
 
     public async Task<CreatedRoom> CreateRoomAsync(ValidCreateRoom input, CancellationToken cancellationToken)
@@ -56,6 +59,17 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 LastSeenAt = now,
             };
             room.Participants.Add(facilitator);
+
+            // The slice estimates one ad-hoc story, so every room starts with it open for voting.
+            room.Stories.Add(new Story
+            {
+                Id = Guid.CreateVersion7(),
+                Title = DefaultStoryTitle,
+                Status = StoryStatus.Voting,
+                SortOrder = 1,
+                CurrentRound = 1,
+                CreatedAt = now,
+            });
 
             try
             {
@@ -170,26 +184,79 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
         return you is null ? null : await BuildSnapshotAsync(you.Room, you, cancellationToken);
     }
 
+    /// <summary>
+    /// The story being estimated: the first one still voting, else the last one revealed, else none.
+    /// (With one story per room this is simply that story; the story list arrives in a later chunk.)
+    /// </summary>
+    public static Story? CurrentStory(IEnumerable<Story> stories)
+    {
+        ArgumentNullException.ThrowIfNull(stories);
+        var ordered = stories.OrderBy(s => s.SortOrder).ThenBy(s => s.CreatedAt).ToList();
+        return ordered.FirstOrDefault(s => s.Status == StoryStatus.Voting)
+            ?? ordered.LastOrDefault(s => s.Status == StoryStatus.Revealed);
+    }
+
+    /// <summary>Every card of a round with the statistics. Only call this for a revealed story.</summary>
+    public async Task<RevealedResult> BuildResultAsync(Room room, Story story, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(story);
+
+        var cast = await db.Votes
+            .AsNoTracking()
+            .Where(v => v.StoryId == story.Id && v.Round == story.CurrentRound)
+            .OrderBy(v => v.SubmittedAt)
+            .Select(v => new RevealedVote(v.ParticipantId, v.Participant.DisplayName, v.CardLabel))
+            .ToListAsync(cancellationToken);
+
+        var stats = VoteStats.Compute(Decks.For(room), [.. cast.Select(v => v.Card)]);
+        return new RevealedResult(story.Id, story.CurrentRound, cast, stats, story.FinalEstimate);
+    }
+
     public async Task<RoomSnapshot> BuildSnapshotAsync(Room room, Participant you, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(you);
 
-        var participants = await db.Participants
-            .AsNoTracking()
-            .Where(p => p.RoomId == room.Id)
-            .OrderBy(p => p.JoinedAt)
-            .ThenBy(p => p.DisplayName)
-            .Select(p => new ParticipantInfo(p.Id, p.DisplayName, p.Role, p.IsConnected, p.JoinedAt))
-            .ToListAsync(cancellationToken);
-
-        var stories = await db.Stories
+        var storyRows = await db.Stories
             .AsNoTracking()
             .Where(s => s.RoomId == room.Id)
             .OrderBy(s => s.SortOrder)
             .ThenBy(s => s.CreatedAt)
-            .Select(s => new StoryInfo(s.Id, s.Title, s.Status, s.SortOrder, s.CurrentRound))
             .ToListAsync(cancellationToken);
+        var stories = storyRows
+            .Select(s => new StoryInfo(s.Id, s.Title, s.Status, s.SortOrder, s.CurrentRound, s.FinalEstimate))
+            .ToList();
+        var current = CurrentStory(storyRows);
+
+        // Who has voted, and the caller's own card. Other people's cards are never read into the snapshot here.
+        var voters = new HashSet<Guid>();
+        string? myVote = null;
+        if (current is not null)
+        {
+            var votes = await db.Votes
+                .AsNoTracking()
+                .Where(v => v.StoryId == current.Id && v.Round == current.CurrentRound)
+                .Select(v => new { v.ParticipantId, v.CardLabel })
+                .ToListAsync(cancellationToken);
+            voters = [.. votes.Select(v => v.ParticipantId)];
+            myVote = votes.FirstOrDefault(v => v.ParticipantId == you.Id)?.CardLabel;
+        }
+
+        var participantRows = await db.Participants
+            .AsNoTracking()
+            .Where(p => p.RoomId == room.Id)
+            .OrderBy(p => p.JoinedAt)
+            .ThenBy(p => p.DisplayName)
+            .ToListAsync(cancellationToken);
+        var participants = participantRows
+            .Select(p => new ParticipantInfo(
+                p.Id, p.DisplayName, p.Role, p.IsConnected, p.JoinedAt, voters.Contains(p.Id)))
+            .ToList();
+
+        var result = current is { Status: StoryStatus.Revealed }
+            ? await BuildResultAsync(room, current, cancellationToken)
+            : null;
 
         var customDeck = room.CustomDeckJson is null
             ? null
@@ -205,9 +272,12 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 room.Status,
                 room.PassphraseHash is not null,
                 room.CreatedAt,
-                room.ClosedAt),
-            new YouInfo(you.Id, you.DisplayName, you.Role),
+                room.ClosedAt,
+                [.. Decks.For(room).Select(c => c.Label)]),
+            new YouInfo(you.Id, you.DisplayName, you.Role, myVote),
             participants,
-            stories);
+            stories,
+            current?.Id,
+            result);
     }
 }

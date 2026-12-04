@@ -1,6 +1,6 @@
 import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { HUB_CONNECTION_FACTORY, HubConnectionLike } from './room-hub';
-import { ParticipantInfo, RoomSnapshot } from './models';
+import { ParticipantInfo, RevealedResult, RoomSnapshot, VoteCastEvent } from './models';
 
 /** Where the live connection stands. `idle` means nothing was started yet (or it was stopped on purpose). */
 export type LiveStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offline';
@@ -21,7 +21,8 @@ function byJoinOrder(a: ParticipantInfo, b: ParticipantInfo): number {
  *
  * The page starts it with the snapshot it already loaded over REST, so there is something to show at once.
  * The server then pushes a fresh `snapshot` for this participant as soon as the connection opens (and again
- * after every automatic reconnect), and small `participantJoined` / `presenceChanged` events after that.
+ * after every automatic reconnect), and small `participantJoined` / `presenceChanged` / `voteCast` / `revealed`
+ * events after that. `voteCast` carries who voted, never the card.
  */
 @Injectable()
 export class RoomLive implements OnDestroy {
@@ -60,6 +61,42 @@ export class RoomLive implements OnDestroy {
     this.open(code);
   }
 
+  /** Remembers the card you just sent, so the table shows it before the next push. */
+  recordMyVote(card: string): void {
+    const snapshot = this.state();
+    if (snapshot === null) {
+      return;
+    }
+    const me = snapshot.you.participantId;
+    this.state.set({
+      ...snapshot,
+      you: { ...snapshot.you, vote: card },
+      participants: snapshot.participants.map((p) => (p.id === me ? { ...p, hasVoted: true } : p)),
+    });
+  }
+
+  /** Applies a revealed round (from the hub, or from the reveal call's own response). */
+  applyRevealed(result: RevealedResult): void {
+    const snapshot = this.state();
+    if (
+      snapshot === null ||
+      (snapshot.result?.storyId === result.storyId && snapshot.result.round === result.round)
+    ) {
+      return;
+    }
+    this.state.set({
+      ...snapshot,
+      currentStoryId: result.storyId,
+      result,
+      stories: snapshot.stories.map((s) =>
+        s.id === result.storyId
+          ? { ...s, status: 'Revealed', finalEstimate: result.finalEstimate }
+          : s,
+      ),
+    });
+    this.note.set('The cards were revealed');
+  }
+
   stop(): void {
     const connection = this.connection;
     this.connection = null;
@@ -96,6 +133,16 @@ export class RoomLive implements OnDestroy {
     connection.on('presenceChanged', (...args) => {
       if (current()) {
         this.applyPresence(args[0] as PresenceChange);
+      }
+    });
+    connection.on('voteCast', (...args) => {
+      if (current()) {
+        this.applyVoteCast(args[0] as VoteCastEvent);
+      }
+    });
+    connection.on('revealed', (...args) => {
+      if (current()) {
+        this.applyRevealed(args[0] as RevealedResult);
       }
     });
     connection.onreconnecting(() => {
@@ -153,5 +200,26 @@ export class RoomLive implements OnDestroy {
       ),
     });
     this.note.set(`${person.displayName} is ${change.isConnected ? 'online' : 'offline'}`);
+  }
+
+  private applyVoteCast(event: VoteCastEvent): void {
+    const snapshot = this.state();
+    const person = snapshot?.participants.find((p) => p.id === event.participantId);
+    if (snapshot === null || !person || event.storyId !== snapshot.currentStoryId) {
+      return;
+    }
+    if (snapshot.result !== null) {
+      return;
+    }
+    if (person.hasVoted) {
+      return;
+    }
+    this.state.set({
+      ...snapshot,
+      participants: snapshot.participants.map((p) =>
+        p.id === event.participantId ? { ...p, hasVoted: true } : p,
+      ),
+    });
+    this.note.set(`${person.displayName} voted`);
   }
 }

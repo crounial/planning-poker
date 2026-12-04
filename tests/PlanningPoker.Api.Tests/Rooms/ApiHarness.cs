@@ -163,6 +163,31 @@ internal sealed class ApiHarness : IAsyncDisposable
         return await ReadAsync<ParticipantSessionResponse>(response, cancellationToken);
     }
 
+    /// <summary>A client that acts as one participant, sending their token as a bearer credential.</summary>
+    public HttpClient CreateClientFor(ParticipantSessionResponse session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", session.Token);
+        return client;
+    }
+
+    public static Task<HttpResponseMessage> VoteAsync(
+        HttpClient client,
+        string code,
+        string? card,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsJsonAsync($"/api/rooms/{code}/votes", new { card }, Json, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> RevealAsync(HttpClient client, string code, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsync($"/api/rooms/{code}/reveal", content: null, cancellationToken);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _factory.DisposeAsync();

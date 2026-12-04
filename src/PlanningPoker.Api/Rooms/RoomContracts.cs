@@ -1,4 +1,5 @@
 using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Voting;
 
 namespace PlanningPoker.Api.Rooms;
 
@@ -35,12 +36,35 @@ public sealed record ParticipantSessionResponse(
     ParticipantRole Role,
     string Token);
 
+/// <summary>
+/// Everything one participant needs to draw the room. While a round is being voted on, other people's cards are
+/// not in here (only <see cref="ParticipantInfo.HasVoted"/>); the caller's own card is in <see cref="YouInfo.Vote"/>.
+/// <see cref="Result"/> appears once the current story is revealed.
+/// </summary>
+/// <param name="Room"></param>
+/// <param name="You"></param>
+/// <param name="Participants"></param>
+/// <param name="Stories"></param>
+/// <param name="CurrentStoryId">The story being estimated, or null when there is none.</param>
+/// <param name="Result"></param>
 public sealed record RoomSnapshot(
     RoomInfo Room,
     YouInfo You,
     IReadOnlyList<ParticipantInfo> Participants,
-    IReadOnlyList<StoryInfo> Stories);
+    IReadOnlyList<StoryInfo> Stories,
+    Guid? CurrentStoryId,
+    RevealedResult? Result);
 
+/// <param name="Code"></param>
+/// <param name="Name"></param>
+/// <param name="DeckKind"></param>
+/// <param name="CustomDeck"></param>
+/// <param name="TimerSecondsDefault"></param>
+/// <param name="Status"></param>
+/// <param name="HasPassphrase"></param>
+/// <param name="CreatedAt"></param>
+/// <param name="ClosedAt"></param>
+/// <param name="Cards">The labels of the cards in this room's deck, in display order.</param>
 public sealed record RoomInfo(
     string Code,
     string Name,
@@ -50,15 +74,50 @@ public sealed record RoomInfo(
     RoomStatus Status,
     bool HasPassphrase,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? ClosedAt);
+    DateTimeOffset? ClosedAt,
+    IReadOnlyList<string> Cards);
 
-public sealed record YouInfo(Guid ParticipantId, string DisplayName, ParticipantRole Role);
+/// <param name="ParticipantId"></param>
+/// <param name="DisplayName"></param>
+/// <param name="Role"></param>
+/// <param name="Vote">This participant's own card for the current round, or null if they have not voted.</param>
+public sealed record YouInfo(Guid ParticipantId, string DisplayName, ParticipantRole Role, string? Vote);
 
+/// <param name="Id"></param>
+/// <param name="DisplayName"></param>
+/// <param name="Role"></param>
+/// <param name="IsConnected"></param>
+/// <param name="JoinedAt"></param>
+/// <param name="HasVoted">Whether this participant has a card in for the current round (never which card).</param>
 public sealed record ParticipantInfo(
     Guid Id,
     string DisplayName,
     ParticipantRole Role,
     bool IsConnected,
-    DateTimeOffset JoinedAt);
+    DateTimeOffset JoinedAt,
+    bool HasVoted);
 
-public sealed record StoryInfo(Guid Id, string Title, StoryStatus Status, int SortOrder, int CurrentRound);
+public sealed record StoryInfo(
+    Guid Id,
+    string Title,
+    StoryStatus Status,
+    int SortOrder,
+    int CurrentRound,
+    string? FinalEstimate);
+
+/// <summary>Body of <c>POST /api/rooms/{code}/votes</c>.</summary>
+/// <param name="Card">A card label from the room's deck. Voting again replaces the earlier card until the reveal.</param>
+public sealed record CastVoteRequest(string? Card);
+
+/// <summary>Pushed to the room when someone votes. It says who, never which card.</summary>
+public sealed record VoteCastEvent(Guid ParticipantId, Guid StoryId, int Round);
+
+/// <summary>The revealed round: every card, and the statistics.</summary>
+public sealed record RevealedResult(
+    Guid StoryId,
+    int Round,
+    IReadOnlyList<RevealedVote> Votes,
+    VoteStats Stats,
+    string? FinalEstimate);
+
+public sealed record RevealedVote(Guid ParticipantId, string DisplayName, string Card);

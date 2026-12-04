@@ -1,0 +1,160 @@
+using Microsoft.EntityFrameworkCore;
+using PlanningPoker.Api.Rooms;
+using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Voting;
+using PlanningPoker.Infrastructure.Persistence;
+
+namespace PlanningPoker.Api.Voting;
+
+internal enum VoteStatus
+{
+    Recorded,
+    RoomClosed,
+    ObserverCannotVote,
+    UnknownCard,
+    NotVoting,
+}
+
+internal sealed record VoteOutcome(VoteStatus Status, Guid StoryId = default, int Round = 0);
+
+internal enum RevealStatus
+{
+    Revealed,
+    RoomClosed,
+    NotFacilitator,
+    AlreadyRevealed,
+    NoVotes,
+    NoStory,
+}
+
+internal sealed record RevealOutcome(RevealStatus Status, RevealedResult? Result = null);
+
+/// <summary>
+/// Casting votes and revealing a round. Both take a row lock on the story being voted on, so a vote can never land
+/// after a reveal has read the votes: whichever transaction gets the lock first wins and the other sees the result.
+/// </summary>
+internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, TimeProvider clock)
+{
+    public async Task<VoteOutcome> CastVoteAsync(
+        Room room,
+        Participant participant,
+        string? card,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new VoteOutcome(VoteStatus.RoomClosed);
+        }
+
+        if (participant.Role == ParticipantRole.Observer)
+        {
+            return new VoteOutcome(VoteStatus.ObserverCannotVote);
+        }
+
+        var chosen = Decks.Find(Decks.For(room), card);
+        if (chosen is null)
+        {
+            return new VoteOutcome(VoteStatus.UnknownCard);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var story = await LockVotingStoryAsync(room.Id, cancellationToken);
+        if (story is null)
+        {
+            return new VoteOutcome(VoteStatus.NotVoting);
+        }
+
+        var now = clock.GetUtcNow();
+        var vote = await db.Votes.SingleOrDefaultAsync(
+            v => v.StoryId == story.Id && v.ParticipantId == participant.Id && v.Round == story.CurrentRound,
+            cancellationToken);
+        if (vote is null)
+        {
+            db.Votes.Add(new Vote
+            {
+                Id = Guid.CreateVersion7(),
+                StoryId = story.Id,
+                ParticipantId = participant.Id,
+                Round = story.CurrentRound,
+                CardLabel = chosen.Label,
+                NumericValue = chosen.Value,
+                SubmittedAt = now,
+            });
+        }
+        else
+        {
+            vote.CardLabel = chosen.Label;
+            vote.NumericValue = chosen.Value;
+            vote.SubmittedAt = now;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new VoteOutcome(VoteStatus.Recorded, story.Id, story.CurrentRound);
+    }
+
+    public async Task<RevealOutcome> RevealAsync(Room room, Participant participant, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new RevealOutcome(RevealStatus.RoomClosed);
+        }
+
+        if (participant.Role != ParticipantRole.Facilitator)
+        {
+            return new RevealOutcome(RevealStatus.NotFacilitator);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var story = await LockVotingStoryAsync(room.Id, cancellationToken);
+        if (story is null)
+        {
+            var anyRevealed = await db.Stories.AnyAsync(
+                s => s.RoomId == room.Id && s.Status == StoryStatus.Revealed, cancellationToken);
+            return new RevealOutcome(anyRevealed ? RevealStatus.AlreadyRevealed : RevealStatus.NoStory);
+        }
+
+        var votes = await db.Votes
+            .Where(v => v.StoryId == story.Id && v.Round == story.CurrentRound)
+            .Select(v => v.CardLabel)
+            .ToListAsync(cancellationToken);
+        if (votes.Count == 0)
+        {
+            return new RevealOutcome(RevealStatus.NoVotes);
+        }
+
+        // A unanimous numeric card is recorded as the story's estimate. Anything else leaves it for the facilitator.
+        var stats = VoteStats.Compute(Decks.For(room), votes);
+        var agreed = stats.ConsensusCard is { } label && Decks.Find(Decks.For(room), label)?.Value is not null
+            ? label
+            : null;
+
+        story.Status = StoryStatus.Revealed;
+        story.EstimatedAt = clock.GetUtcNow();
+        story.FinalEstimate = agreed;
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return new RevealOutcome(RevealStatus.Revealed, await rooms.BuildResultAsync(room, story, cancellationToken));
+    }
+
+    /// <summary>The room's story that is open for voting, locked (UPDLOCK) until the surrounding transaction ends.</summary>
+    private async Task<Story?> LockVotingStoryAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        var stories = await db.Stories
+            .FromSql($"""
+                SELECT TOP (1) * FROM Stories WITH (UPDLOCK, ROWLOCK)
+                WHERE RoomId = {roomId} AND Status = 'Voting'
+                ORDER BY SortOrder
+                """)
+            .AsTracking()
+            .ToListAsync(cancellationToken);
+        return stories.FirstOrDefault();
+    }
+}

@@ -60,8 +60,9 @@ export const snapshot: RoomSnapshot = {
     hasPassphrase: true,
     createdAt: '2026-12-04T03:00:00+00:00',
     closedAt: null,
+    cards: ['S', 'M', 'L'],
   },
-  you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter' },
+  you: { participantId: 'p-2', displayName: 'Grace', role: 'Voter', vote: null },
   participants: [
     {
       id: 'p-1',
@@ -69,6 +70,7 @@ export const snapshot: RoomSnapshot = {
       role: 'Facilitator',
       isConnected: false,
       joinedAt: '2026-12-04T03:00:00+00:00',
+      hasVoted: false,
     },
     {
       id: 'p-2',
@@ -76,9 +78,21 @@ export const snapshot: RoomSnapshot = {
       role: 'Voter',
       isConnected: false,
       joinedAt: '2026-12-04T03:01:00+00:00',
+      hasVoted: false,
     },
   ],
-  stories: [],
+  stories: [
+    {
+      id: 's-1',
+      title: 'Story 1',
+      status: 'Voting',
+      sortOrder: 1,
+      currentRound: 1,
+      finalEstimate: null,
+    },
+  ],
+  currentStoryId: 's-1',
+  result: null,
 };
 
 /** Lets pending promise continuations and macrotasks run (a request's response, a resource reload). */
@@ -184,5 +198,5 @@ export function person(
   isConnected: boolean,
   joinedAt = '2026-12-04T03:00:00+00:00',
 ): ParticipantInfo {
-  return { id, displayName, role: 'Voter', isConnected, joinedAt };
+  return { id, displayName, role: 'Voter', isConnected, joinedAt, hasVoted: false };
 }

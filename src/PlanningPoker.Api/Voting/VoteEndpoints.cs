@@ -1,0 +1,146 @@
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.SignalR;
+using PlanningPoker.Api.Realtime;
+using PlanningPoker.Api.Rooms;
+
+namespace PlanningPoker.Api.Voting;
+
+internal static class VoteEndpoints
+{
+    private const int MaxCardLength = 32;
+
+    public static IEndpointRouteBuilder MapVoteEndpoints(this IEndpointRouteBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        var group = app.MapGroup("/api/rooms/{code}").WithTags("Voting");
+
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            return await next(context);
+        });
+
+        group.MapPost("/votes", CastVoteAsync)
+            .WithName("CastVote")
+            .WithSummary("Cast, or change, your card for the current story.")
+            .WithDescription(
+                "Votes stay hidden from everyone else until the facilitator reveals. Observers cannot vote. "
+                + "Other participants only learn that you have voted, never which card.");
+
+        group.MapPost("/reveal", RevealAsync)
+            .WithName("RevealVotes")
+            .WithSummary("Reveal every card of the current round (facilitator only).")
+            .WithDescription("Returns each vote and the statistics, and pushes the same result to everyone in the room.");
+
+        return app;
+    }
+
+    private static async Task<Results<NoContent, ValidationProblem, ProblemHttpResult>> CastVoteAsync(
+        string code,
+        CastVoteRequest? request,
+        RoomService rooms,
+        VoteService votes,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var card = request?.Card?.Trim();
+        if (string.IsNullOrEmpty(card) || card.Length > MaxCardLength)
+        {
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["Card"] = [$"Card is required and at most {MaxCardLength} characters."],
+            });
+        }
+
+        var outcome = await votes.CastVoteAsync(room, participant, card, cancellationToken);
+        switch (outcome.Status)
+        {
+            case VoteStatus.Recorded:
+                await hub.Clients.Group(RoomGroups.Name(room.Id))
+                    .VoteCast(new VoteCastEvent(participant.Id, outcome.StoryId, outcome.Round));
+                return TypedResults.NoContent();
+            case VoteStatus.UnknownCard:
+                return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["Card"] = ["That card is not in this room's deck."],
+                });
+            case VoteStatus.ObserverCannotVote:
+                return TypedResults.Problem(
+                    title: "Observers cannot vote",
+                    detail: "You joined as an observer, so you can watch the board but not vote.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case VoteStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts votes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case VoteStatus.NotVoting:
+                return TypedResults.Problem(
+                    title: "Voting is closed",
+                    detail: "The cards for this story have been revealed, so votes can no longer change.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled vote status {outcome.Status}.");
+        }
+    }
+
+    private static async Task<Results<Ok<RevealedResult>, ProblemHttpResult>> RevealAsync(
+        string code,
+        RoomService rooms,
+        VoteService votes,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var outcome = await votes.RevealAsync(room, participant, cancellationToken);
+        switch (outcome.Status)
+        {
+            case RevealStatus.Revealed:
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).Revealed(outcome.Result!);
+                return TypedResults.Ok(outcome.Result!);
+            case RevealStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can reveal",
+                    detail: "Ask the facilitator to reveal the cards.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case RevealStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts changes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case RevealStatus.AlreadyRevealed:
+                return TypedResults.Problem(
+                    title: "Already revealed",
+                    detail: "The cards for this story are already showing.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case RevealStatus.NoVotes:
+                return TypedResults.Problem(
+                    title: "No votes yet",
+                    detail: "Nobody has voted, so there is nothing to reveal.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case RevealStatus.NoStory:
+                return TypedResults.Problem(
+                    title: "Nothing to reveal",
+                    detail: "There is no story open for voting.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled reveal status {outcome.Status}.");
+        }
+    }
+}

@@ -2,7 +2,13 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, throwError } from 'rxjs';
 import { toApiError } from './api-error';
-import { CreateRoomRequest, JoinRoomRequest, ParticipantSession, RoomSnapshot } from './models';
+import {
+  CreateRoomRequest,
+  JoinRoomRequest,
+  ParticipantSession,
+  RevealedResult,
+  RoomSnapshot,
+} from './models';
 
 /**
  * Client for the rooms API. Requests are same-origin (`/api/...`): the dev server proxies them to the
@@ -27,6 +33,20 @@ export class RoomsApi {
   getRoom(code: string): Observable<RoomSnapshot> {
     return this.http
       .get<RoomSnapshot>(`/api/rooms/${encodeURIComponent(code)}`)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Casts (or replaces) your card for the current round. */
+  castVote(code: string, card: string): Observable<void> {
+    return this.http
+      .post<void>(`/api/rooms/${encodeURIComponent(code)}/votes`, { card })
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Reveals the current round. Facilitator only. */
+  reveal(code: string): Observable<RevealedResult> {
+    return this.http
+      .post<RevealedResult>(`/api/rooms/${encodeURIComponent(code)}/reveal`, {})
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 }

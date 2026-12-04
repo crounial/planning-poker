@@ -83,6 +83,8 @@
         </p>
         <p class="visually-hidden" role="status" aria-live="polite">{{ live.announcement() }}</p>
 
+        <app-board [snapshot]="snapshot" />
+
         <section aria-labelledby="participants-heading">
           <h2 id="participants-heading">Online ({{ online().length }})</h2>
           <ul class="participants">
@@ -119,17 +121,6 @@
           </section>
         }
 
-        @if (snapshot.room.deckKind === 'Custom' && snapshot.room.customDeck) {
-          <section aria-labelledby="deck-heading">
-            <h2 id="deck-heading">Cards</h2>
-            <ul class="chips">
-              @for (card of snapshot.room.customDeck; track card) {
-                <li>{{ card }}</li>
-              }
-            </ul>
-          </section>
-        }
-
         <section aria-labelledby="stories-heading">
           <h2 id="stories-heading">Stories</h2>
           @if (snapshot.stories.length === 0) {
@@ -139,6 +130,9 @@
               @for (story of snapshot.stories; track story.id) {
                 <li>
                   <span>{{ story.title }}</span>
+                  @if (story.finalEstimate) {
+                    <span class="you-tag">{{ story.finalEstimate }}</span>
+                  }
                   <span class="role">{{ story.status }}</span>
                 </li>
               }
@@ -147,8 +141,8 @@
         </section>
 
         <p class="hint read-only-note">
-          Joining, leaving and going offline show up live. Stories and voting come in later
-          versions.
+          Joining, leaving, going offline and votes show up live. Adding stories and rounds come in
+          later versions.
         </p>
       </article>
     }

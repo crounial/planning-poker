@@ -37,6 +37,39 @@ describe('RoomsApi', () => {
     expect(await result).toEqual(session);
   });
 
+  it('casts a vote with POST /api/rooms/{code}/votes', async () => {
+    const done = firstValueFrom(api.castVote('ABC234', '13'));
+
+    const request = http.expectOne('/api/rooms/ABC234/votes');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ card: '13' });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+
+    await done;
+  });
+
+  it('reveals with POST /api/rooms/{code}/reveal and returns the result', async () => {
+    const done = firstValueFrom(api.reveal('ABC234'));
+
+    const request = http.expectOne('/api/rooms/ABC234/reveal');
+    expect(request.request.method).toBe('POST');
+    request.flush({ storyId: 's-1', round: 1, votes: [], stats: {}, finalEstimate: null });
+
+    expect((await done).storyId).toBe('s-1');
+  });
+
+  it('maps a forbidden reveal to an ApiError', async () => {
+    const done = firstValueFrom(api.reveal('ABC234')).catch((error: unknown) => error);
+
+    http
+      .expectOne('/api/rooms/ABC234/reveal')
+      .flush({ title: 'Forbidden' }, { status: 403, statusText: 'Forbidden' });
+
+    const error = await done;
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
+  });
+
   it('joins with POST /api/rooms/{code}/join', async () => {
     const result = firstValueFrom(
       api.joinRoom('ABC234', { displayName: 'Grace', role: 'Observer', passphrase: 'pw' }),

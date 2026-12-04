@@ -1,0 +1,158 @@
+@let snap = snapshot();
+@let current = story();
+@let revealed = result();
+
+<section class="board" aria-labelledby="board-heading">
+  @if (current === null) {
+    <h2 id="board-heading">Estimate</h2>
+    <p class="hint">No story is being estimated.</p>
+  } @else {
+    <h2 id="board-heading">
+      {{ current.title }}
+      @if (revealed === null) {
+        <span class="round-tag">Voting</span>
+      } @else {
+        <span class="round-tag round-tag-done">Revealed</span>
+      }
+    </h2>
+
+    @if (!open()) {
+      <p class="hint">This room is closed, so voting has ended.</p>
+    }
+
+    @if (canVote()) {
+      <div class="deck" role="group" aria-label="Your card">
+        @for (card of snap.room.cards; track card) {
+          <button
+            type="button"
+            class="poker-card"
+            [attr.aria-pressed]="snap.you.vote === card"
+            [disabled]="busy()"
+            (click)="vote(card)"
+          >
+            {{ card }}
+          </button>
+        }
+      </div>
+      <p class="hint">
+        @if (snap.you.vote) {
+          You picked <strong>{{ snap.you.vote }}</strong>. Pick another card to change it until the
+          reveal.
+        } @else {
+          Pick a card. Nobody sees it until the facilitator reveals.
+        }
+      </p>
+    } @else if (snap.you.role === 'Observer' && revealed === null) {
+      <p class="hint">You are observing, so you cannot vote.</p>
+    }
+
+    @if (problem().length > 0) {
+      <div class="alert" role="alert">
+        @for (line of problem(); track line) {
+          <p>{{ line }}</p>
+        }
+      </div>
+    }
+
+    @if (revealed === null) {
+      <p class="tally">{{ votedCount() }} of {{ voters().length }} have voted.</p>
+      <ul class="votes">
+        @for (person of voters(); track person.id) {
+          <li>
+            <span>{{ person.displayName }}</span>
+            @if (person.hasVoted) {
+              <span class="vote-tag vote-tag-in">Voted</span>
+            } @else {
+              <span class="vote-tag">Waiting</span>
+            }
+          </li>
+        }
+      </ul>
+
+      @if (canReveal()) {
+        <button
+          type="button"
+          class="primary"
+          [disabled]="busy() || votedCount() === 0"
+          (click)="reveal()"
+        >
+          Reveal cards
+        </button>
+        @if (votedCount() === 0) {
+          <p class="hint">Reveal is available once someone has voted.</p>
+        }
+      } @else if (open() && snap.you.role !== 'Facilitator') {
+        <p class="hint">The facilitator reveals the cards.</p>
+      }
+    } @else {
+      @let stats = revealed.stats;
+      <ul class="votes votes-revealed">
+        @for (vote of revealed.votes; track vote.participantId) {
+          <li>
+            <span>{{ vote.displayName }}</span>
+            <strong class="vote-card">{{ vote.card }}</strong>
+          </li>
+        }
+        @for (person of missing(); track person.id) {
+          <li class="votes-missing">
+            <span>{{ person.displayName }}</span>
+            <span class="vote-tag">No vote</span>
+          </li>
+        }
+      </ul>
+
+      <div class="result" aria-label="Result">
+        @switch (stats.consensus) {
+          @case ('Full') {
+            <p class="consensus consensus-full">
+              Consensus: everyone chose <strong>{{ stats.consensusCard }}</strong>.
+            </p>
+          }
+          @case ('Near') {
+            <p class="consensus consensus-near">
+              Close: the votes are on neighbouring cards,
+              <strong>{{ stats.nearCards.join(' and ') }}</strong>.
+            </p>
+          }
+          @default {
+            <p class="consensus consensus-none">No consensus. The votes differ.</p>
+          }
+        }
+
+        <dl class="stats">
+          <div>
+            <dt>Average</dt>
+            <dd class="stat-average">{{ stats.average ?? 'n/a' }}</dd>
+          </div>
+          <div>
+            <dt>Median</dt>
+            <dd class="stat-median">{{ stats.median ?? 'n/a' }}</dd>
+          </div>
+          <div>
+            <dt>Votes</dt>
+            <dd class="stat-count">{{ stats.count }}</dd>
+          </div>
+          @if (current.finalEstimate) {
+            <div>
+              <dt>Estimate</dt>
+              <dd class="stat-final">{{ current.finalEstimate }}</dd>
+            </div>
+          }
+        </dl>
+
+        <h3 class="visually-hidden">Distribution</h3>
+        <ul class="distribution">
+          @for (entry of stats.distribution; track entry.card) {
+            <li>
+              <strong>{{ entry.card }}</strong>
+              <span>{{ entry.count }} {{ entry.count === 1 ? 'vote' : 'votes' }}</span>
+            </li>
+          }
+        </ul>
+        @if (stats.numericCount < stats.count) {
+          <p class="hint">Average and median count only the numeric cards.</p>
+        }
+      </div>
+    }
+  }
+</section>

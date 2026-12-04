@@ -500,7 +500,11 @@ public sealed class RoomsApiTests(SqlServerFixture sql)
         Assert.Equal(RoomStatus.Open, snapshot.Room.Status);
         Assert.True(snapshot.Room.HasPassphrase);
         Assert.Null(snapshot.Room.ClosedAt);
-        Assert.Empty(snapshot.Stories);
+        var story = Assert.Single(snapshot.Stories);
+        Assert.Equal("Story 1", story.Title);
+        Assert.Equal(StoryStatus.Voting, story.Status);
+        Assert.Equal(story.Id, snapshot.CurrentStoryId);
+        Assert.Null(snapshot.Result);
         Assert.Equal(room.ParticipantId, snapshot.You.ParticipantId);
 
         Assert.DoesNotContain("open sesame", raw, StringComparison.Ordinal);
@@ -520,15 +524,15 @@ public sealed class RoomsApiTests(SqlServerFixture sql)
         {
             var roomId = (await db.Rooms.SingleAsync(Token)).Id;
             db.Stories.AddRange(
-                new Story { Id = Guid.NewGuid(), RoomId = roomId, Title = "Second", SortOrder = 2, CreatedAt = DateTimeOffset.UtcNow },
-                new Story { Id = Guid.NewGuid(), RoomId = roomId, Title = "First", SortOrder = 1, CreatedAt = DateTimeOffset.UtcNow });
+                new Story { Id = Guid.NewGuid(), RoomId = roomId, Title = "Second", SortOrder = 3, CreatedAt = DateTimeOffset.UtcNow },
+                new Story { Id = Guid.NewGuid(), RoomId = roomId, Title = "First", SortOrder = 2, CreatedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync(Token);
         }
 
         var snapshot = await GetSnapshotAsync(client, room.Code);
 
-        Assert.Equal(["First", "Second"], snapshot.Stories.Select(s => s.Title));
-        Assert.All(snapshot.Stories, s => Assert.Equal(StoryStatus.Pending, s.Status));
+        Assert.Equal(["Story 1", "First", "Second"], snapshot.Stories.Select(s => s.Title));
+        Assert.All(snapshot.Stories.Skip(1), s => Assert.Equal(StoryStatus.Pending, s.Status));
     }
 
     // ------------------------------------------------- errors and OpenAPI

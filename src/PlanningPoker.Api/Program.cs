@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication;
 using PlanningPoker.Api.Realtime;
 using PlanningPoker.Api.Rooms;
+using PlanningPoker.Api.Voting;
 using PlanningPoker.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -9,6 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddPlanningPokerInfrastructure();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RoomService>();
+builder.Services.AddScoped<VoteService>();
 builder.Services.AddProblemDetails();
 
 // Real time: one in-process hub on a single instance (no Azure SignalR). Hub connections authenticate with the
@@ -47,6 +49,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapRoomEndpoints();
+app.MapVoteEndpoints();
 app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
 
 await app.RunAsync();

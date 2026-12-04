@@ -325,8 +325,7 @@ button:disabled {
 }
 
 .participants,
-.stories,
-.chips {
+.stories {
   list-style: none;
   padding: 0;
   margin: 0 0 1.5rem;
@@ -356,19 +355,6 @@ button:disabled {
   border-radius: 999px;
   padding: 0 0.5rem;
   font-size: 0.75rem;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.chips li {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.25rem 0.7rem;
 }
 
 .read-only-note {
@@ -423,4 +409,148 @@ button:disabled {
 
 .participants-offline li {
   color: var(--muted);
+}
+
+/* Estimation board */
+.board {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  margin: 0 0 1.5rem;
+}
+
+.board h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0;
+}
+
+.round-tag,
+.vote-tag {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.round-tag-done,
+.vote-tag-in {
+  background: var(--ok-bg);
+  border-color: var(--online);
+  color: var(--text);
+}
+
+.deck {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0 0 0.75rem;
+}
+
+.poker-card {
+  min-width: 3.4rem;
+  min-height: 4.6rem;
+  font-size: 1.3rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.poker-card[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  transform: translateY(-4px);
+}
+
+.tally {
+  margin: 0.5rem 0;
+  font-weight: 600;
+}
+
+.votes {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.votes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 0.4rem;
+}
+
+.vote-card {
+  font-size: 1.2rem;
+  min-width: 2.4rem;
+  text-align: center;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.1rem 0.5rem;
+}
+
+.votes-missing {
+  color: var(--muted);
+}
+
+.consensus {
+  font-size: 1.1rem;
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.consensus-full {
+  background: var(--ok-bg);
+  border-color: var(--online);
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 2rem;
+  margin: 0 0 1rem;
+}
+
+.stats div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.stats dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.stats dd {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.distribution {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.distribution li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.25rem 0.7rem;
 }

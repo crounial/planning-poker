@@ -2,9 +2,11 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 5 of 12 (SignalR presence). Rooms can be created and joined in the browser, and everyone in a
-room sees people join, come online, and go offline live, without refreshing. There is no voting yet (that comes
-in later chunks). The design, data model, hosting estimates, and the chunk list are in
+**Status:** chunk 6 of 12 (the voting loop). A facilitator creates a room, others join by name, and everyone
+sees people join and go online live. The room estimates one story ("Story 1"): each person picks a card, the
+votes stay hidden (the server never sends anyone else's card), and the facilitator reveals them to show every
+vote with the average, median, and consensus. Votes and the revealed result are stored in SQL Server and
+survive a refresh. Roles, several stories, timers, and exports come in later chunks. The design, data model, hosting estimates, and the chunk list are in
 [`docs/plan.md`](docs/plan.md).
 
 ## Stack
@@ -19,6 +21,7 @@ in later chunks). The design, data model, hosting estimates, and the chunk list 
 | Database         | Azure SQL Database in production; SQL Server 2025 CU11 container locally                  |
 | Integration test | Testcontainers.MsSql 4.17.0 (real SQL Server in a Podman or Docker container)             |
 | SignalR clients  | `Microsoft.AspNetCore.SignalR.Client` 10.0.15 (tests), `@microsoft/signalr` 10.0.11 (web) |
+| Browser tests    | Playwright (`@playwright/test` in `web/`), Chromium                                       |
 
 ## Prerequisites (Windows)
 
@@ -53,6 +56,9 @@ npm run test:ci
 npm run build
 cd ..
 ```
+
+The browser tests (Playwright) need the real stack, so they are run separately; see
+[End-to-end tests](#end-to-end-tests).
 
 To fix formatting automatically: `dotnet format PlanningPoker.sln` and `npm run format` (in `web`).
 
@@ -226,6 +232,37 @@ How identity works (there are no accounts):
 - Not yet in place (chunk 12, hardening): rate limiting of passphrase guesses, forwarded-header handling
   behind a proxy, and production HTTPS settings.
 
+## Voting API
+
+Chunk 6 adds voting. A new room starts with one story, "Story 1", already open for votes. Both endpoints need
+the participant token (cookie or `Authorization: Bearer`), like `GET /api/rooms/{code}`.
+
+```powershell
+# Grace votes (voting again replaces her card until the reveal); then Ada, the facilitator, reveals
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/votes" -ContentType 'application/json' `
+  -Body '{"card":"5"}' -WebSession $grace
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/reveal" -WebSession $ada
+```
+
+| Endpoint                        | Purpose                                         | Success | Errors                                                                                   |
+| ------------------------------- | ----------------------------------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `POST /api/rooms/{code}/votes`  | Cast or replace your card for the current round | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed |
+| `POST /api/rooms/{code}/reveal` | Reveal the round (facilitator only)             | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed    |
+
+- **Hidden until the reveal:** the snapshot and the hub never contain another person's card while a round is
+  open. They carry `hasVoted` per participant, and `you.vote` holds only the caller's own card. Everyone gets the
+  same `result` (every vote, plus the statistics) once the story is revealed. Vote and reveal responses are
+  `Cache-Control: no-store`.
+- **Cards:** the Fibonacci deck is `0 1 2 3 5 8 13 21 ? ☕`, the T-shirt deck `XS S M L XL ? ☕`, and custom decks
+  are whatever the facilitator typed. Card labels are matched case-insensitively against the room's deck.
+- **Statistics** (`result.stats`): the distribution per card, the average (rounded to 2 places) and median of the
+  numeric cards (`null` when no vote was numeric, as with T-shirt sizes), and the consensus: `Full` (two or more
+  votes, all the same card), `Near` (all votes on two neighbouring numeric cards, such as 5 and 8), or `None`.
+- **Estimate:** `finalEstimate` on the story is set at the reveal only when the votes were unanimous on a numeric
+  card. Otherwise it stays empty until a later chunk lets the facilitator decide.
+- **Races:** voting and revealing lock the story row, so a vote either lands before the reveal or is rejected
+  with 409. It can never change a result after it was shown.
+
 ## Live updates (SignalR)
 
 The API hosts one in-process SignalR hub at `/hubs/room?room=<code>` (single instance; no Azure SignalR).
@@ -237,6 +274,8 @@ commands stay on REST.
 | `snapshot`               | To one connection, right after it connects or reconnects: the room as that person sees it |
 | `participantJoined`      | To the room when someone joins through `POST /api/rooms/{code}/join`                      |
 | `presenceChanged`        | To the room when a participant's first connection opens or their last one closes          |
+| `voteCast`               | To the room when someone votes: who and which round, never the card                       |
+| `revealed`               | To the room when the facilitator reveals: every vote and the statistics                   |
 
 - **Who may connect:** only participants of that room, with the same token REST uses: the `pp_<code>` HTTP-only
   cookie (browsers) or `Authorization: Bearer <token>`. Anyone else gets `401` from the hub's negotiate request.
@@ -249,6 +288,29 @@ commands stay on REST.
   reconnect. A reconnect gets a fresh `snapshot`, so a missed event cannot leave the page wrong.
 - **Scaling note:** presence counts and groups live in one process. Running more than one instance needs a
   backplane (Azure SignalR Service or Redis) first, which is a later decision in the plan.
+
+## End-to-end tests
+
+Playwright drives the real app in Chromium with two separate browser contexts (two people): create a room, join,
+vote, check that nothing is revealed early (including in what the server pushed over the hub), reveal, and
+refresh. It needs the database up and migrated and the connection string in user secrets, exactly as in
+[Database](#database). Playwright starts the API (`dotnet run`, port 5080) and the Angular dev server (port 4200)
+itself, or reuses ones already running there.
+
+```powershell
+cd web
+npm ci
+npm run e2e:install    # one time: downloads Chromium for Playwright (about 130 MB)
+npm run e2e            # runs web/e2e/*.e2e.ts
+```
+
+Optional environment variables (PowerShell: `$env:NAME = 'value'`):
+
+- `E2E_CHROME_PATH`: use an installed Chrome or Edge instead of the downloaded Chromium.
+- `E2E_SHOTS_DIR`: also save screenshots of the voting flow to this folder.
+
+The tests create rooms with new codes in the local database and do not clean them up; they are only for the
+local development database.
 
 ## Secrets and configuration
 
@@ -272,8 +334,8 @@ Directory.Build.props               warnings-as-errors, nullable, analyzers (all
 Directory.Packages.props            central NuGet package versions
 .editorconfig / .gitattributes      code style and line endings (LF; .sln stays CRLF)
 compose.yaml                         local SQL Server 2025 (loopback only; Podman or Docker)
-src/PlanningPoker.Api               ASP.NET Core API: /api/health, the rooms endpoints (Rooms/), the SignalR hub (Realtime/)
-src/PlanningPoker.Domain            entities and enums, join codes, token and passphrase hashing
+src/PlanningPoker.Api               ASP.NET Core API: /api/health, rooms (Rooms/), voting (Voting/), the SignalR hub (Realtime/)
+src/PlanningPoker.Domain            entities and enums, join codes, token and passphrase hashing, decks and vote statistics (Voting/)
 src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migrations
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
 tests/PlanningPoker.Api.Tests       xUnit v3: WebApplicationFactory and Testcontainers SQL Server tests
@@ -284,8 +346,10 @@ web/src/app/landing                 landing page: create or join
 web/src/app/create-room-form        create-room form
 web/src/app/join-form               join form (typed code, or the code from the room URL)
 web/src/app/room                    room page (/r/<code>): participants and live status
+web/src/app/board                   the estimation board: cards, who has voted, reveal, result
 web/src/app/rooms                   API client, models, error mapping, in-memory session store,
                                     SignalR wrapper (room-hub) and live room state (room-live)
+web/e2e, web/playwright.config.ts   Playwright browser tests
 ```
 
 ## Continuous integration
