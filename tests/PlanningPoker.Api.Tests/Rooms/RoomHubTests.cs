@@ -131,10 +131,23 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         }
 
         await connection.StopAsync(Token);
-        await using var db2 = api.CreateDbContext();
-        var after = await db2.Participants.AsNoTracking().SingleAsync(p => p.Id == ada.ParticipantId, Token);
+
+        // The server finishes its disconnect work just after the client's stop returns, so poll briefly.
+        var after = await ReadParticipantAsync();
+        for (var attempt = 0; attempt < 50 && after.IsConnected; attempt++)
+        {
+            await Task.Delay(100, Token);
+            after = await ReadParticipantAsync();
+        }
+
         Assert.False(after.IsConnected);
         Assert.NotNull(after.LeftAt);
+
+        async Task<Participant> ReadParticipantAsync()
+        {
+            await using var db2 = api.CreateDbContext();
+            return await db2.Participants.AsNoTracking().SingleAsync(p => p.Id == ada.ParticipantId, Token);
+        }
     }
 
     [Fact]

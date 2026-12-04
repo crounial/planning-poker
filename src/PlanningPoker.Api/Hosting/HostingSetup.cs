@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace PlanningPoker.Api.Hosting;
 
 /// <summary>Wires the <see cref="SecurityOptions"/> into forwarded headers, HTTPS, HSTS, and rate limiting.</summary>
-internal static class HostingSetup
+internal static partial class HostingSetup
 {
     public const string CreateRoomPolicy = "create-room";
 
@@ -72,9 +72,14 @@ internal static class HostingSetup
                     return RateLimitPartition.GetNoLimiter("none");
                 }
 
-                return RateLimitPartition.GetFixedWindowLimiter(
-                    ClientAddress.Of(http),
-                    _ => Window(limits.RequestsPerMinute));
+                // Sign-in calls GitHub, so it has its own, smaller bucket (they do not also use the general one).
+                return IsSignInCall(http.Request.Path)
+                    ? RateLimitPartition.GetFixedWindowLimiter(
+                        "sign-in:" + ClientAddress.Of(http),
+                        _ => Window(limits.SignInRequestsPerMinute))
+                    : RateLimitPartition.GetFixedWindowLimiter(
+                        ClientAddress.Of(http),
+                        _ => Window(limits.RequestsPerMinute));
             });
 
             options.AddPolicy(CreateRoomPolicy, http =>
@@ -88,6 +93,8 @@ internal static class HostingSetup
 
         return services;
     }
+
+    private static bool IsSignInCall(PathString path) => path.StartsWithSegments("/api/auth/github");
 
     private static bool IsApiCall(PathString path) =>
         path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/health");
@@ -112,6 +119,9 @@ internal static class HostingSetup
     public static async Task WriteTooManyRequestsAsync(HttpContext http, int retryAfterSeconds)
     {
         ArgumentNullException.ThrowIfNull(http);
+        // Security event: who asked is not logged (an address is personal data); the route says what was limited.
+        var route = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? (http.Request.Path.StartsWithSegments("/api/auth/github") ? "/api/auth/github" : "(no route)");
+        LogRateLimited(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("PlanningPoker.Security"), route);
         http.Response.StatusCode = StatusCodes.Status429TooManyRequests;
         http.Response.Headers.RetryAfter = Math.Max(1, retryAfterSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
         http.Response.Headers.CacheControl = "no-store";
@@ -120,4 +130,7 @@ internal static class HostingSetup
             detail: $"Slow down and try again in {Math.Max(1, retryAfterSeconds)} seconds.",
             statusCode: StatusCodes.Status429TooManyRequests).ExecuteAsync(http);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Rate limit reached on {Route}; answered 429")]
+    private static partial void LogRateLimited(ILogger logger, string route);
 }

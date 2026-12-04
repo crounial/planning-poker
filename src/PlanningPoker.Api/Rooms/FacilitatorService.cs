@@ -87,7 +87,11 @@ internal sealed class FacilitatorChangeLimiter(TimeProvider clock)
 /// demoted to Voter and saved first, then the new one is promoted, both in one transaction that holds the room row
 /// (the filtered unique index on the role is the backstop if anything ever slips past the lock).
 /// </summary>
-internal sealed class FacilitatorService(PlanningPokerDbContext db, TimeProvider clock, FacilitatorChangeLimiter limiter)
+internal sealed partial class FacilitatorService(
+    PlanningPokerDbContext db,
+    TimeProvider clock,
+    FacilitatorChangeLimiter limiter,
+    ILogger<FacilitatorService> logger)
 {
     public async Task<FacilitatorChangeOutcome> ChangeAsync(
         Room room,
@@ -168,6 +172,7 @@ internal sealed class FacilitatorService(PlanningPokerDbContext db, TimeProvider
             var revision = await db.FacilitatorChanges.CountAsync(c => c.RoomId == room.Id, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
+            LogChanged(logger, room.Id, change.Kind, current.Id, target.Id);
             var names = people.ToDictionary(p => p.Id, p => p.DisplayName);
             return new FacilitatorChangeOutcome(
                 FacilitatorChangeStatus.Changed,
@@ -183,4 +188,7 @@ internal sealed class FacilitatorService(PlanningPokerDbContext db, TimeProvider
             throw;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Facilitator of room {RoomId} changed ({Kind}) from participant {From} to participant {To}")]
+    private static partial void LogChanged(ILogger logger, Guid roomId, FacilitatorChangeKind kind, Guid from, Guid to);
 }

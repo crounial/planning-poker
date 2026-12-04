@@ -64,6 +64,7 @@ app.UseStatusCodePages();
 app.UseAngularApp();
 app.UseRateLimiter();
 app.UseCsrfProtection();
+app.UseHubOriginCheck();
 app.UseAuthentication();
 app.UseAuthorization();
 

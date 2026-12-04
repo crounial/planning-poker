@@ -82,15 +82,20 @@ internal static partial class StoryEndpoints
         HttpContext http,
         CancellationToken cancellationToken)
     {
+        // Who may ask comes before what was asked: a caller without a session learns nothing about the body rules.
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
         if (!RoomRequestValidation.TryValidate(request, out var draft, out var errors))
         {
             return TypedResults.ValidationProblem(errors);
         }
 
-        return await ExecuteAsync(
-            code, rooms, http,
-            (room, participant) => stories.AddAsync(room, participant, draft!, cancellationToken),
-            hub, cancellationToken);
+        return await CompleteAsync(room, stories.AddAsync(room, participant, draft!, cancellationToken), hub);
     }
 
     private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> EditStoryAsync(
@@ -103,15 +108,20 @@ internal static partial class StoryEndpoints
         HttpContext http,
         CancellationToken cancellationToken)
     {
+        // Who may ask comes before what was asked: a caller without a session learns nothing about the body rules.
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
         if (!RoomRequestValidation.TryValidate(request, out var draft, out var errors))
         {
             return TypedResults.ValidationProblem(errors);
         }
 
-        return await ExecuteAsync(
-            code, rooms, http,
-            (room, participant) => stories.EditAsync(room, participant, storyId, draft!, cancellationToken),
-            hub, cancellationToken);
+        return await CompleteAsync(room, stories.EditAsync(room, participant, storyId, draft!, cancellationToken), hub);
     }
 
     private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> ReorderStoriesAsync(

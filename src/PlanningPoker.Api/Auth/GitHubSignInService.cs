@@ -15,12 +15,13 @@ internal sealed record SignInOutcome(User? User, DenialReason? Reason, string? L
 /// check they are an active member of the configured organization (fail closed), record them, and revoke the
 /// token at GitHub on the way out. Nothing about the token is stored or logged.
 /// </summary>
-internal sealed class GitHubSignInService(
+internal sealed partial class GitHubSignInService(
     GitHubApiClient api,
     PlanningPokerDbContext db,
     IOptions<GitHubOptions> options,
     IEnumerable<ISessionRevocationListener> listeners,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<GitHubSignInService> logger)
 {
     public async Task<SignInOutcome> SignInAsync(string accessToken, CancellationToken cancellationToken)
     {
@@ -32,6 +33,7 @@ internal sealed class GitHubSignInService(
             var profile = await api.GetUserAsync(accessToken, cancellationToken);
             if (!profile.IsOk)
             {
+                LogUnavailable(logger, profile.Outcome);
                 return new SignInOutcome(null, DenialReason.Unavailable, null);
             }
 
@@ -46,10 +48,12 @@ internal sealed class GitHubSignInService(
                     await RevokeKnownUserAsync(github.Id, cancellationToken);
                 }
 
+                LogRefused(logger, github.Login, GitHubOAuthEvents.ReasonName(decision.Reason!.Value));
                 return new SignInOutcome(null, decision.Reason, github.Login);
             }
 
             var user = await UpsertAsync(github, decision.Role, cancellationToken);
+            LogSignedIn(logger, github.Login);
             return new SignInOutcome(user, null, github.Login);
         }
         finally
@@ -116,4 +120,14 @@ internal sealed class GitHubSignInService(
     /// <summary>Keeps a value within its column (GitHub's own limits are lower; this only guards a surprise).</summary>
     private static string? Fit(string? value, int length) =>
         value is not null && value.Length > length ? value[..length] : value;
+
+    // Security events: the public GitHub login only, never a token, a code or an address.
+    [LoggerMessage(Level = LogLevel.Information, Message = "Signed in {Login}")]
+    private static partial void LogSignedIn(ILogger logger, string login);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in refused for {Login}: {Reason}")]
+    private static partial void LogRefused(ILogger logger, string login, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in failed: GitHub could not tell who this is ({Outcome})")]
+    private static partial void LogUnavailable(ILogger logger, GitHubOutcome outcome);
 }

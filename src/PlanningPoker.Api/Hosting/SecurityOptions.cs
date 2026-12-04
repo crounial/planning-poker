@@ -26,6 +26,13 @@ internal sealed class SecurityOptions
     /// <summary>The public HTTPS port used in redirects (443 behind a platform front end).</summary>
     public int HttpsPort { get; set; } = 443;
 
+    /// <summary>
+    /// Extra browser origins (<c>scheme://host[:port]</c>) allowed to open the real-time connection, besides the
+    /// site's own origin. Empty is right for the deployed app (one origin). Local development behind the Angular dev
+    /// server needs none either, because the dev server forwards the page's own host name.
+    /// </summary>
+    public Collection<string> AllowedOrigins { get; } = [];
+
     public ForwardedHeaderSettings ForwardedHeaders { get; } = new();
 
     public RateLimitSettings RateLimits { get; } = new();
@@ -79,4 +86,19 @@ internal sealed class RateLimitSettings
     /// paste of 50 links is 50 fetches, so the default leaves room for that plus a few refreshes.
     /// </summary>
     public int GitHubFetchesPerUserPerMinute { get; set; } = 60;
+
+    /// <summary>
+    /// The same fetches per person per hour. The organization shares one hourly GitHub budget for the app (at least 5,000 an
+    /// hour on a standard installation), so a per-minute limit alone would let one person use most of it. A busy
+    /// planning session (a bulk paste of 50, some refreshes) is far below this.
+    /// </summary>
+    public int GitHubFetchesPerUserPerHour { get; set; } = 600;
+
+    /// <summary>
+    /// Requests to the GitHub sign-in endpoints (<c>/api/auth/github/*</c>) per client address per minute. Each
+    /// completed sign-in makes three calls to GitHub, so these get their own budget. The default of 120 is two
+    /// requests (start and callback) for each of 60 sign-ins a minute: a whole team behind one office address can
+    /// start a meeting together.
+    /// </summary>
+    public int SignInRequestsPerMinute { get; set; } = 120;
 }

@@ -222,12 +222,14 @@ internal static partial class StoryEndpoints
                         ["position"] = outcome.Position,
                     });
             case GitHubStoryStatus.TooManyFetches:
+                var waitAdvice = GitHubFetchLimiter.WaitAdvice(
+                    outcome.RetryAt is { } retryAt ? (int)Math.Ceiling((retryAt - TimeProvider.System.GetUtcNow()).TotalSeconds) : null);
                 return RateLimited(
                     http,
                     outcome.RetryAt,
                     "github-fetch-limit",
                     "Slow down a little",
-                    "That is a lot of GitHub lookups in a minute. Try again in a moment.");
+                    char.ToUpperInvariant(waitAdvice[0]) + waitAdvice[1..]);
             case GitHubStoryStatus.GitHubRateLimited:
                 return RateLimited(
                     http,

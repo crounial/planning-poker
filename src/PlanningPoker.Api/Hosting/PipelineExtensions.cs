@@ -75,6 +75,55 @@ internal static partial class PipelineExtensions
     }
 
     /// <summary>
+    /// Browsers do not apply CORS to WebSockets, so a page on another origin could try to open the real-time
+    /// connection with the person's cookie (the cookie is SameSite=Lax, which already stops other sites; this also
+    /// stops a sibling host name). A hub request that carries an <c>Origin</c> header is refused unless it is this
+    /// site's own origin or one listed in <c>Security:AllowedOrigins</c>. Requests without the header (tools, tests)
+    /// are not browsers and are left to the session check.
+    /// </summary>
+    public static WebApplication UseHubOriginCheck(this WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        var extra = app.Services.GetRequiredService<IOptions<SecurityOptions>>().Value.AllowedOrigins
+            .Select(NormalizeOrigin)
+            .Where(origin => origin is not null)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PlanningPoker.Security");
+        app.Use(async (http, next) =>
+        {
+            if (http.Request.Path.StartsWithSegments(Realtime.RoomMemberAuthentication.HubPath, StringComparison.OrdinalIgnoreCase)
+                && http.Request.Headers.TryGetValue("Origin", out var values)
+                && values.Count > 0)
+            {
+                var origin = NormalizeOrigin(values.ToString());
+                var own = NormalizeOrigin($"{http.Request.Scheme}://{http.Request.Host}");
+                if (origin is null
+                    || !string.Equals(origin, own, StringComparison.OrdinalIgnoreCase) && !extra.Contains(origin))
+                {
+                    LogOriginRefused(logger);
+                    http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    http.Response.Headers.CacheControl = "no-store";
+                    return;
+                }
+            }
+
+            await next(http);
+        });
+        return app;
+    }
+
+    /// <summary><c>scheme://host[:port]</c> in lower case, or null when the text is not an http(s) origin.</summary>
+    internal static string? NormalizeOrigin(string? text) =>
+        Uri.TryCreate(text, UriKind.Absolute, out var uri)
+        && uri.Scheme is "http" or "https"
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && uri.AbsolutePath == "/"
+        && string.IsNullOrEmpty(uri.Query)
+        && string.IsNullOrEmpty(uri.Fragment)
+            ? uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant()
+            : null;
+
+    /// <summary>
     /// One structured line per API call: method, route template, status, and time. Never the query string,
     /// headers, cookies, or bodies, so a participant token cannot reach the log.
     /// </summary>
@@ -181,6 +230,11 @@ internal static partial class PipelineExtensions
         }
 
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PlanningPoker.Startup");
+        if (github.AllowCustomEndpoints)
+        {
+            LogCustomEndpoints(logger);
+        }
+
         var security = app.Services.GetRequiredService<IOptions<SecurityOptions>>().Value;
         var hosts = app.Configuration["AllowedHosts"];
         if (string.IsNullOrWhiteSpace(hosts) || hosts == "localhost")
@@ -205,6 +259,12 @@ internal static partial class PipelineExtensions
 
         return app;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GitHub:AllowCustomEndpoints is on outside Development. The app's client secret and tokens go to whatever GitHub endpoints are configured. This is for tests only; remove the setting.")]
+    private static partial void LogCustomEndpoints(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A real-time connection from another origin was refused")]
+    private static partial void LogOriginRefused(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Method} {Route} answered {Status} in {ElapsedMs:0.0} ms")]
     private static partial void LogRequest(ILogger logger, string method, string route, int status, double elapsedMs);

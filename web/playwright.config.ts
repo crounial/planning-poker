@@ -69,6 +69,8 @@ export default defineConfig({
         Security__RateLimits__CreateRoomsPerMinute: '1000',
         Security__RateLimits__RequestsPerMinute: '100000',
         Security__RateLimits__GitHubFetchesPerUserPerMinute: '1000',
+        Security__RateLimits__GitHubFetchesPerUserPerHour: '100000',
+        Security__RateLimits__SignInRequestsPerMinute: '100000',
         GitHub__Organization: 'fake-org',
         GitHub__ClientId: 'fake-client-id',
         GitHub__ClientSecret: 'fake-client-secret',

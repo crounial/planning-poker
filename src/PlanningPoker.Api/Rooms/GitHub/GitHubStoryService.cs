@@ -393,7 +393,7 @@ internal sealed class GitHubStoryService(
                 return new BulkLinkResult(
                     input,
                     BulkLinkStatus.RateLimited,
-                    "Not tried yet: that is a lot of GitHub lookups in a minute. Try these again in a moment.",
+                    "Not tried yet: " + GitHubFetchLimiter.WaitAdvice(SecondsUntil(outcome.RetryAt)).Replace("Try again", "Try these again", StringComparison.Ordinal),
                     RetryAfterSeconds: SecondsUntil(outcome.RetryAt));
             case GitHubStoryStatus.GitHubRateLimited:
                 return new BulkLinkResult(
