@@ -499,6 +499,76 @@ describe('RoomPage', () => {
       expect(text(fixture)).toContain('You are observing');
     });
 
+    it('lets only the facilitator start a re-vote, and returns the board to hidden voting', async () => {
+      const revealed = {
+        storyId: 's-1',
+        round: 1,
+        votes: [
+          { participantId: 'p-1', displayName: 'Ada', card: 'M' },
+          { participantId: 'p-2', displayName: 'Grace', card: 'M' },
+        ],
+        stats: {
+          count: 2,
+          distribution: [{ card: 'M', count: 2 }],
+          numericCount: 0,
+          average: null,
+          median: null,
+          consensus: 'Full' as const,
+          consensusCard: 'M',
+          nearCards: [],
+        },
+        finalEstimate: null,
+      };
+      await openVoting({
+        you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: 'M' },
+        participants: everyone.map((p) => ({ ...p, hasVoted: true })),
+        result: revealed,
+        stories: [{ ...snapshot.stories[0], status: 'Revealed' as const }],
+      });
+      expect(text(fixture)).toContain('everyone chose M');
+
+      const revote = [...root.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'Re-vote',
+      );
+      expect(revote).toBeTruthy();
+      revote?.click();
+      const request = http.expectOne('/api/rooms/ABC234/revote');
+      expect(request.request.method).toBe('POST');
+      request.flush({ storyId: 's-1', round: 2 });
+      await settle(fixture);
+
+      expect(root.querySelector('.deck')).not.toBeNull();
+      expect(root.querySelector('.vote-card')).toBeNull();
+      expect(text(fixture)).toContain('0 of 2 have voted');
+      expect(root.querySelector('#board-heading')?.textContent).toContain('Voting');
+    });
+
+    it('hides Re-vote from voters', async () => {
+      await openVoting({
+        result: {
+          storyId: 's-1',
+          round: 1,
+          votes: [{ participantId: 'p-2', displayName: 'Grace', card: 'M' }],
+          stats: {
+            count: 1,
+            distribution: [{ card: 'M', count: 1 }],
+            numericCount: 0,
+            average: null,
+            median: null,
+            consensus: 'None',
+            consensusCard: null,
+            nearCards: [],
+          },
+          finalEstimate: null,
+        },
+      });
+
+      expect(text(fixture)).toContain('The facilitator can start a new round');
+      expect([...root.querySelectorAll('button')].map((b) => b.textContent?.trim())).not.toContain(
+        'Re-vote',
+      );
+    });
+
     it('explains a failed vote', async () => {
       await openVoting();
 

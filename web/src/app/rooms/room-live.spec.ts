@@ -261,6 +261,45 @@ describe('RoomLive', () => {
       expect(live.announcement()).toBe('The cards were revealed');
     });
 
+    it('clears votes and the result when a new round starts, and applies it only once', () => {
+      live.start('ABC234', { ...voting, result, you: { ...voting.you, vote: 'M' } });
+
+      hubs.last().emit('roundReset', { storyId: 's-1', round: 2 });
+      const first = live.snapshot();
+      live.applyRoundReset({ storyId: 's-1', round: 2 });
+
+      expect(first?.result).toBeNull();
+      expect(first?.you.vote).toBeNull();
+      expect(first?.participants.every((p) => !p.hasVoted)).toBe(true);
+      expect(first?.stories[0]).toEqual({
+        ...voting.stories[0],
+        status: 'Voting',
+        currentRound: 2,
+        finalEstimate: null,
+      });
+      expect(live.snapshot()).toBe(first);
+      expect(live.announcement()).toBe('A new voting round has started');
+    });
+
+    it('updates the cards when the deck changes, and ignores a repeat', () => {
+      live.start('ABC234', voting);
+      const change = {
+        deckKind: 'TShirt' as const,
+        customDeck: null,
+        cards: ['XS', 'S', 'M', 'L', 'XL', '?', '☕'],
+      };
+
+      hubs.last().emit('deckChanged', change);
+      const first = live.snapshot();
+      live.applyDeckChanged(change);
+
+      expect(first?.room.deckKind).toBe('TShirt');
+      expect(first?.room.cards).toEqual(change.cards);
+      expect(first?.room.customDeck).toBeNull();
+      expect(live.snapshot()).toBe(first);
+      expect(live.announcement()).toBe('The facilitator changed the deck');
+    });
+
     it('does nothing with votes or reveals before it is started', () => {
       live.recordMyVote('8');
       live.applyRevealed(result);

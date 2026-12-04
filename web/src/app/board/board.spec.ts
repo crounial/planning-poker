@@ -131,4 +131,37 @@ describe('Board', () => {
     expect(root.querySelector<HTMLButtonElement>('button.primary')?.disabled).toBe(true);
     expect(text(fixture)).toContain('Reveal is available once someone has voted');
   });
+
+  it('shows Re-vote only to the facilitator after a reveal', async () => {
+    await show({
+      you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: '5' },
+      result: near,
+    });
+    expect(root.querySelector('button.secondary')?.textContent).toContain('Re-vote');
+
+    await show({ result: near });
+    expect(root.querySelector('button.secondary')).toBeNull();
+    expect(text(fixture)).toContain('The facilitator can start a new round');
+  });
+
+  it('hides every control from an observer, including after a reveal', async () => {
+    await show({
+      you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer', vote: null },
+      participants: [
+        person('p-1', 'Ada', true),
+        person('p-2', 'Grace', true),
+        { ...person('p-3', 'Linus', true), role: 'Observer' },
+      ],
+    });
+    expect(root.querySelector('.deck')).toBeNull();
+    expect(root.querySelector('button.primary')).toBeNull();
+    expect(text(fixture)).toContain('You are observing');
+
+    await show({
+      you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer', vote: null },
+      result: near,
+    });
+    expect(root.querySelector('button.secondary')).toBeNull();
+    expect(root.querySelector('.vote-card')).not.toBeNull();
+  });
 });

@@ -371,6 +371,67 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         Assert.False(row.IsConnected);
     }
 
+
+    [Fact]
+    public async Task A_revote_is_pushed_to_everyone_in_the_room_and_a_later_snapshot_is_a_fresh_round()
+    {
+        await using var api = await ApiHarness.StartAsync(sql);
+        using var client = api.CreateClient();
+        var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        var grace = await JoinAsync(api, ada.Code, "Grace");
+        var elsewhere = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        using var graceEvents = new Events(graceConnection);
+        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere.Token);
+        using var otherEvents = new Events(otherConnection);
+        await graceConnection.StartAsync(Token);
+        await otherConnection.StartAsync(Token);
+        await graceEvents.NextAsync<RoomSnapshot>("Snapshot");
+        await otherEvents.NextAsync<RoomSnapshot>("Snapshot");
+
+        using var adaClient = api.CreateClientFor(ada);
+        (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
+        (await ApiHarness.RevealAsync(adaClient, ada.Code, Token)).EnsureSuccessStatusCode();
+        await graceEvents.NextAsync<RevealedResult>("Revealed");
+
+        using var response = await ApiHarness.RevoteAsync(adaClient, ada.Code, Token);
+        response.EnsureSuccessStatusCode();
+        var reset = await graceEvents.NextAsync<RoundReset>("RoundReset");
+        Assert.Equal(2, reset.Round);
+        await otherEvents.ExpectNoneAsync("RoundReset");
+
+        await using var fresh = api.CreateHubConnection(ada.Code, grace.Token);
+        using var freshEvents = new Events(fresh);
+        await fresh.StartAsync(Token);
+        var snapshot = await freshEvents.NextAsync<RoomSnapshot>("Snapshot");
+        Assert.Null(snapshot.Result);
+        Assert.Null(snapshot.You.Vote);
+        Assert.All(snapshot.Participants, p => Assert.False(p.HasVoted));
+        Assert.Equal(StoryStatus.Voting, snapshot.Stories.Single().Status);
+        Assert.Equal(2, snapshot.Stories.Single().CurrentRound);
+    }
+
+    [Fact]
+    public async Task A_deck_change_is_pushed_to_the_room_with_the_new_cards()
+    {
+        await using var api = await ApiHarness.StartAsync(sql);
+        using var client = api.CreateClient();
+        var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        var grace = await JoinAsync(api, ada.Code, "Grace");
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        using var graceEvents = new Events(graceConnection);
+        await graceConnection.StartAsync(Token);
+        await graceEvents.NextAsync<RoomSnapshot>("Snapshot");
+
+        using var adaClient = api.CreateClientFor(ada);
+        (await ApiHarness.ChangeDeckAsync(adaClient, ada.Code, new { deckKind = "TShirt" }, Token))
+            .EnsureSuccessStatusCode();
+
+        var changed = await graceEvents.NextAsync<DeckChangedEvent>("DeckChanged");
+        Assert.Equal(DeckKind.TShirt, changed.DeckKind);
+        Assert.Equal(["XS", "S", "M", "L", "XL", "?", "\u2615"], changed.Cards);
+    }
+
     private static async Task<ParticipantSessionResponse> JoinAsync(
         ApiHarness api,
         string code,
@@ -386,7 +447,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     /// <summary>Collects every server push so a test can wait for one, or check that none arrived.</summary>
     private sealed class Events : IDisposable
     {
-        private static readonly string[] _names = ["Snapshot", "ParticipantJoined", "PresenceChanged", "VoteCast", "Revealed"];
+        private static readonly string[] _names = ["Snapshot", "ParticipantJoined", "PresenceChanged", "VoteCast", "Revealed", "RoundReset", "DeckChanged"];
 
         private readonly Channel<(string Name, object Payload)> _channel = Channel.CreateUnbounded<(string, object)>();
         private readonly List<IDisposable> _subscriptions = [];
@@ -400,6 +461,8 @@ public sealed class RoomHubTests(SqlServerFixture sql)
             _subscriptions.Add(connection.On<ParticipantInfo>("ParticipantJoined", p => Add("ParticipantJoined", p)));
             _subscriptions.Add(connection.On<PresenceChange>("PresenceChanged", p => Add("PresenceChanged", p)));
             _subscriptions.Add(connection.On<RevealedResult>("Revealed", p => Add("Revealed", p)));
+            _subscriptions.Add(connection.On<RoundReset>("RoundReset", p => Add("RoundReset", p)));
+            _subscriptions.Add(connection.On<DeckChangedEvent>("DeckChanged", p => Add("DeckChanged", p)));
             _subscriptions.Add(connection.On<JsonElement>("VoteCast", p =>
             {
                 // Keep the exact JSON as well as the typed event, so a test can check what is on the wire.

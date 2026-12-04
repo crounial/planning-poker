@@ -121,3 +121,14 @@ public sealed record RevealedResult(
     string? FinalEstimate);
 
 public sealed record RevealedVote(Guid ParticipantId, string DisplayName, string Card);
+
+/// <summary>Body of <c>PUT /api/rooms/{code}/deck</c>.</summary>
+/// <param name="DeckKind">Fibonacci, TShirt, or Custom.</param>
+/// <param name="CustomDeck">2 to 20 distinct card labels. Required for Custom, not allowed otherwise.</param>
+public sealed record ChangeDeckRequest(DeckKind? DeckKind, IReadOnlyList<string>? CustomDeck);
+
+/// <summary>Pushed (and returned) when the facilitator starts a new round on the same story.</summary>
+public sealed record RoundReset(Guid StoryId, int Round);
+
+/// <summary>Pushed (and returned) when the facilitator changes the room's deck.</summary>
+public sealed record DeckChangedEvent(DeckKind DeckKind, IReadOnlyList<string>? CustomDeck, IReadOnlyList<string> Cards);

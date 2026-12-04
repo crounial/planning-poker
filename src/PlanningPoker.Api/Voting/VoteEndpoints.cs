@@ -33,6 +33,13 @@ internal static class VoteEndpoints
             .WithSummary("Reveal every card of the current round (facilitator only).")
             .WithDescription("Returns each vote and the statistics, and pushes the same result to everyone in the room.");
 
+        group.MapPost("/revote", RevoteAsync)
+            .WithName("Revote")
+            .WithSummary("Start a new voting round on the same story (facilitator only).")
+            .WithDescription(
+                "Clears the current cards and increments the round. Votes from earlier rounds are kept. "
+                + "The story must already be revealed.");
+
         return app;
     }
 
@@ -141,6 +148,53 @@ internal static class VoteEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             default:
                 throw new InvalidOperationException($"Unhandled reveal status {outcome.Status}.");
+        }
+    }
+
+
+    private static async Task<Results<Ok<RoundReset>, ProblemHttpResult>> RevoteAsync(
+        string code,
+        RoomService rooms,
+        VoteService votes,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var outcome = await votes.RevoteAsync(room, participant, cancellationToken);
+        switch (outcome.Status)
+        {
+            case RevoteStatus.Started:
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).RoundReset(outcome.Reset!);
+                return TypedResults.Ok(outcome.Reset!);
+            case RevoteStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can start a new round",
+                    detail: "Ask the facilitator to start a re-vote.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case RevoteStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts changes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case RevoteStatus.NotRevealed:
+                return TypedResults.Problem(
+                    title: "The cards are still hidden",
+                    detail: "A new round can start only after this one has been revealed.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case RevoteStatus.NoStory:
+                return TypedResults.Problem(
+                    title: "Nothing to re-vote",
+                    detail: "There is no revealed story to vote on again.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled re-vote status {outcome.Status}.");
         }
     }
 }

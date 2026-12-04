@@ -2,12 +2,12 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 6 of 12 (the voting loop). A facilitator creates a room, others join by name, and everyone
-sees people join and go online live. The room estimates one story ("Story 1"): each person picks a card, the
-votes stay hidden (the server never sends anyone else's card), and the facilitator reveals them to show every
-vote with the average, median, and consensus. Votes and the revealed result are stored in SQL Server and
-survive a refresh. Roles, several stories, timers, and exports come in later chunks. The design, data model, hosting estimates, and the chunk list are in
-[`docs/plan.md`](docs/plan.md).
+**Status:** chunk 7 of 12 (roles). A facilitator creates a room; others join as a voter or an observer. Everyone
+sees people join and go online live. The room estimates one story ("Story 1"): voters and the facilitator pick a
+card, votes stay hidden, and only the facilitator reveals them (or starts a re-vote). Observers watch the board
+but cannot vote. Votes and the revealed result are stored in SQL Server and survive a refresh. A deck picker,
+several stories, a timer, and exports come in later chunks. The design, data model, hosting estimates, and the
+chunk list are in [`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
@@ -234,20 +234,30 @@ How identity works (there are no accounts):
 
 ## Voting API
 
-Chunk 6 adds voting. A new room starts with one story, "Story 1", already open for votes. Both endpoints need
-the participant token (cookie or `Authorization: Bearer`), like `GET /api/rooms/{code}`.
+Chunk 6 adds voting, and chunk 7 adds re-vote plus a facilitator-only deck change. A new room starts with one
+story, "Story 1", already open for votes. These endpoints need the participant token (cookie or
+`Authorization: Bearer`), like `GET /api/rooms/{code}`.
 
 ```powershell
 # Grace votes (voting again replaces her card until the reveal); then Ada, the facilitator, reveals
 Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/votes" -ContentType 'application/json' `
   -Body '{"card":"5"}' -WebSession $grace
 Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/reveal" -WebSession $ada
+
+# Ada starts a new round on the same story (earlier votes stay in the history)
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/revote" -WebSession $ada
+
+# Ada may also change the deck before anyone has voted (or after a re-vote, before the first vote)
+Invoke-RestMethod -Method Put -Uri "http://localhost:5080/api/rooms/$($room.code)/deck" -ContentType 'application/json' `
+  -Body '{"deckKind":"TShirt"}' -WebSession $ada
 ```
 
-| Endpoint                        | Purpose                                         | Success | Errors                                                                                   |
-| ------------------------------- | ----------------------------------------------- | ------- | ---------------------------------------------------------------------------------------- |
-| `POST /api/rooms/{code}/votes`  | Cast or replace your card for the current round | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed |
-| `POST /api/rooms/{code}/reveal` | Reveal the round (facilitator only)             | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed    |
+| Endpoint                        | Purpose                                                | Success | Errors                                                                                      |
+| ------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------- |
+| `POST /api/rooms/{code}/votes`  | Cast or replace your card for the current round        | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed    |
+| `POST /api/rooms/{code}/reveal` | Reveal the round (facilitator only)                    | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed       |
+| `POST /api/rooms/{code}/revote` | Start a new round on the same story (facilitator only) | 200     | 401, 403 not the facilitator, 404, 409 still hidden, no revealed story, or room closed      |
+| `PUT /api/rooms/{code}/deck`    | Change the room's card deck (facilitator only)         | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 votes in / result showing, or closed |
 
 - **Hidden until the reveal:** the snapshot and the hub never contain another person's card while a round is
   open. They carry `hasVoted` per participant, and `you.vote` holds only the caller's own card. Everyone gets the
@@ -260,8 +270,16 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
   votes, all the same card), `Near` (all votes on two neighbouring numeric cards, such as 5 and 8), or `None`.
 - **Estimate:** `finalEstimate` on the story is set at the reveal only when the votes were unanimous on a numeric
   card. Otherwise it stays empty until a later chunk lets the facilitator decide.
-- **Races:** voting and revealing lock the story row, so a vote either lands before the reveal or is rejected
-  with 409. It can never change a result after it was shown.
+- **Re-vote:** increments `currentRound`, sets the story back to voting, and clears `finalEstimate`. Votes from
+  earlier rounds stay in the database. The board is empty until people vote again.
+- **Changing the deck:** same validation as creating a room. Refused while anyone has voted in the current
+  round, or while a revealed result is still showing (those cards have to stay valid). Allowed before the first
+  vote, or after a re-vote and before anyone votes again. The deck picker in the UI arrives in the next chunk.
+- **Races:** voting, revealing, re-voting and a deck change lock the story row, so a vote either lands before
+  the reveal or is rejected with 409. It can never change a result after it was shown.
+- **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, and change the deck. A
+  **voter** may only vote. An **observer** may watch the board (including the revealed result) but cannot vote
+  or change anything. The UI hides the controls a role cannot use.
 
 ## Live updates (SignalR)
 
@@ -276,6 +294,8 @@ commands stay on REST.
 | `presenceChanged`        | To the room when a participant's first connection opens or their last one closes          |
 | `voteCast`               | To the room when someone votes: who and which round, never the card                       |
 | `revealed`               | To the room when the facilitator reveals: every vote and the statistics                   |
+| `roundReset`             | To the room when the facilitator starts a new round: the story and the new round number   |
+| `deckChanged`            | To the room when the facilitator changes the deck: the kind, custom labels, and cards     |
 
 - **Who may connect:** only participants of that room, with the same token REST uses: the `pp_<code>` HTTP-only
   cookie (browsers) or `Authorization: Bearer <token>`. Anyone else gets `401` from the hub's negotiate request.
@@ -291,9 +311,10 @@ commands stay on REST.
 
 ## End-to-end tests
 
-Playwright drives the real app in Chromium with two separate browser contexts (two people): create a room, join,
-vote, check that nothing is revealed early (including in what the server pushed over the hub), reveal, and
-refresh. It needs the database up and migrated and the connection string in user secrets, exactly as in
+Playwright drives the real app in Chromium with separate browser contexts (separate people): create a room, join
+as a voter or an observer, vote, check that nothing is revealed early (including in what the server pushed over
+the hub), reveal, re-vote, and refresh. An observer never sees cards or the Reveal / Re-vote buttons. It needs
+the database up and migrated and the connection string in user secrets, exactly as in
 [Database](#database). Playwright starts the API (`dotnet run`, port 5080) and the Angular dev server (port 4200)
 itself, or reuses ones already running there.
 
@@ -335,7 +356,7 @@ Directory.Packages.props            central NuGet package versions
 .editorconfig / .gitattributes      code style and line endings (LF; .sln stays CRLF)
 compose.yaml                         local SQL Server 2025 (loopback only; Podman or Docker)
 src/PlanningPoker.Api               ASP.NET Core API: /api/health, rooms (Rooms/), voting (Voting/), the SignalR hub (Realtime/)
-src/PlanningPoker.Domain            entities and enums, join codes, token and passphrase hashing, decks and vote statistics (Voting/)
+src/PlanningPoker.Domain            entities and enums, role permissions, join codes, token and passphrase hashing, decks and vote statistics (Voting/)
 src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migrations
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
 tests/PlanningPoker.Api.Tests       xUnit v3: WebApplicationFactory and Testcontainers SQL Server tests

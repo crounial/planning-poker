@@ -153,6 +153,15 @@
           <p class="hint">Average and median count only the numeric cards.</p>
         }
       </div>
+
+      @if (canRevote()) {
+        <button type="button" class="secondary" [disabled]="busy()" (click)="revote()">
+          Re-vote
+        </button>
+        <p class="hint">Starts a new round on this story. Earlier votes are kept in the history.</p>
+      } @else if (open() && snap.you.role !== 'Facilitator') {
+        <p class="hint">The facilitator can start a new round.</p>
+      }
     }
   }
 </section>

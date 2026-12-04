@@ -29,6 +29,17 @@ internal enum RevealStatus
 
 internal sealed record RevealOutcome(RevealStatus Status, RevealedResult? Result = null);
 
+internal enum RevoteStatus
+{
+    Started,
+    RoomClosed,
+    NotFacilitator,
+    NotRevealed,
+    NoStory,
+}
+
+internal sealed record RevoteOutcome(RevoteStatus Status, RoundReset? Reset = null);
+
 /// <summary>
 /// Casting votes and revealing a round. Both take a row lock on the story being voted on, so a vote can never land
 /// after a reveal has read the votes: whichever transaction gets the lock first wins and the other sees the result.
@@ -49,7 +60,7 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
             return new VoteOutcome(VoteStatus.RoomClosed);
         }
 
-        if (participant.Role == ParticipantRole.Observer)
+        if (!RoomPermissions.CanVote(participant.Role))
         {
             return new VoteOutcome(VoteStatus.ObserverCannotVote);
         }
@@ -61,7 +72,7 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var story = await LockVotingStoryAsync(room.Id, cancellationToken);
+        var story = await StoryRowLock.VotingAsync(db, room.Id, cancellationToken);
         if (story is null)
         {
             return new VoteOutcome(VoteStatus.NotVoting);
@@ -106,13 +117,13 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
             return new RevealOutcome(RevealStatus.RoomClosed);
         }
 
-        if (participant.Role != ParticipantRole.Facilitator)
+        if (!RoomPermissions.CanReveal(participant.Role))
         {
             return new RevealOutcome(RevealStatus.NotFacilitator);
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var story = await LockVotingStoryAsync(room.Id, cancellationToken);
+        var story = await StoryRowLock.VotingAsync(db, room.Id, cancellationToken);
         if (story is null)
         {
             var anyRevealed = await db.Stories.AnyAsync(
@@ -144,17 +155,40 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         return new RevealOutcome(RevealStatus.Revealed, await rooms.BuildResultAsync(room, story, cancellationToken));
     }
 
-    /// <summary>The room's story that is open for voting, locked (UPDLOCK) until the surrounding transaction ends.</summary>
-    private async Task<Story?> LockVotingStoryAsync(Guid roomId, CancellationToken cancellationToken)
+    public async Task<RevoteOutcome> RevoteAsync(Room room, Participant participant, CancellationToken cancellationToken)
     {
-        var stories = await db.Stories
-            .FromSql($"""
-                SELECT TOP (1) * FROM Stories WITH (UPDLOCK, ROWLOCK)
-                WHERE RoomId = {roomId} AND Status = 'Voting'
-                ORDER BY SortOrder
-                """)
-            .AsTracking()
-            .ToListAsync(cancellationToken);
-        return stories.FirstOrDefault();
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new RevoteOutcome(RevoteStatus.RoomClosed);
+        }
+
+        if (!RoomPermissions.CanRevote(participant.Role))
+        {
+            return new RevoteOutcome(RevoteStatus.NotFacilitator);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (await StoryRowLock.VotingAsync(db, room.Id, cancellationToken) is not null)
+        {
+            return new RevoteOutcome(RevoteStatus.NotRevealed);
+        }
+
+        var story = await StoryRowLock.LastRevealedAsync(db, room.Id, cancellationToken);
+        if (story is null)
+        {
+            return new RevoteOutcome(RevoteStatus.NoStory);
+        }
+
+        // Previous votes stay on the old round; the new one starts empty on the same story.
+        story.CurrentRound++;
+        story.Status = StoryStatus.Voting;
+        story.FinalEstimate = null;
+        story.EstimatedAt = null;
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new RevoteOutcome(RevoteStatus.Started, new RoundReset(story.Id, story.CurrentRound));
     }
 }

@@ -14,6 +14,9 @@ internal sealed record ValidCreateRoom(
 /// <summary>Validated, normalized input for joining a room.</summary>
 internal sealed record ValidJoinRoom(string DisplayName, ParticipantRole Role, string? Passphrase);
 
+/// <summary>Validated, normalized input for a room's card deck.</summary>
+internal sealed record ValidDeck(DeckKind DeckKind, IReadOnlyList<string>? CustomDeck);
+
 internal static class RoomRequestValidation
 {
     public const int MaxNameLength = 100;
@@ -46,15 +49,13 @@ internal static class RoomRequestValidation
 
         var displayName = ValidateDisplayName(request.DisplayName, nameof(request.DisplayName), errors);
 
-        var deckKind = request.DeckKind ?? DeckKind.Fibonacci;
-        List<string>? cards = null;
-        if (deckKind == DeckKind.Custom)
+        ValidDeck? deck = null;
+        if (!TryValidateDeck(request.DeckKind, request.CustomDeck, requireKind: false, out deck, out var deckErrors))
         {
-            cards = ValidateCustomDeck(request.CustomDeck, errors);
-        }
-        else if (request.CustomDeck is { Count: > 0 })
-        {
-            errors[nameof(request.CustomDeck)] = ["CustomDeck is only allowed when DeckKind is Custom."];
+            foreach (var (key, messages) in deckErrors)
+            {
+                errors[key] = messages;
+            }
         }
 
         var passphrase = ValidatePassphrase(request.Passphrase, nameof(request.Passphrase), errors);
@@ -70,7 +71,7 @@ internal static class RoomRequestValidation
             return false;
         }
 
-        valid = new ValidCreateRoom(name, displayName!, deckKind, cards, passphrase, timer);
+        valid = new ValidCreateRoom(name, displayName!, deck!.DeckKind, deck.CustomDeck, passphrase, timer);
         return true;
     }
 
@@ -108,6 +109,47 @@ internal static class RoomRequestValidation
         }
 
         valid = new ValidJoinRoom(displayName!, role, passphrase);
+        return true;
+    }
+
+
+    /// <summary>
+    /// Validates a deck change or the deck fields of a create-room request.
+    /// When <paramref name="requireKind"/> is true, <paramref name="deckKind"/> must be sent (a change);
+    /// otherwise it defaults to Fibonacci (creating a room).
+    /// </summary>
+    public static bool TryValidateDeck(
+        DeckKind? deckKind,
+        IReadOnlyList<string>? customDeck,
+        bool requireKind,
+        out ValidDeck? valid,
+        out Dictionary<string, string[]> errors)
+    {
+        errors = [];
+        valid = null;
+        if (requireKind && deckKind is null)
+        {
+            errors["DeckKind"] = ["DeckKind is required."];
+            return false;
+        }
+
+        var kind = deckKind ?? DeckKind.Fibonacci;
+        List<string>? cards = null;
+        if (kind == DeckKind.Custom)
+        {
+            cards = ValidateCustomDeck(customDeck, errors);
+        }
+        else if (customDeck is { Count: > 0 })
+        {
+            errors["CustomDeck"] = ["CustomDeck is only allowed when DeckKind is Custom."];
+        }
+
+        if (errors.Count > 0)
+        {
+            return false;
+        }
+
+        valid = new ValidDeck(kind, cards);
         return true;
     }
 

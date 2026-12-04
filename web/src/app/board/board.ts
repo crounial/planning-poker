@@ -59,6 +59,10 @@ export class Board {
       this.snapshot().you.role === 'Facilitator',
   );
 
+  protected readonly canRevote = computed(
+    () => this.open() && this.result() !== null && this.snapshot().you.role === 'Facilitator',
+  );
+
   /** Voters with no card in the revealed round. */
   protected readonly missing = computed<ParticipantInfo[]>(() => {
     const result = this.result();
@@ -94,6 +98,21 @@ export class Board {
       next: (result) => {
         this.busy.set(false);
         this.live.applyRevealed(result);
+      },
+      error: (error: ApiError) => this.fail(error),
+    });
+  }
+
+  protected revote(): void {
+    if (this.busy() || !this.canRevote()) {
+      return;
+    }
+    this.busy.set(true);
+    this.problem.set([]);
+    this.api.revote(this.snapshot().room.code).subscribe({
+      next: (reset) => {
+        this.busy.set(false);
+        this.live.applyRoundReset(reset);
       },
       error: (error: ApiError) => this.fail(error),
     });

@@ -19,6 +19,16 @@ internal sealed record JoinOutcome(JoinStatus Status, Participant? Participant =
 
 internal sealed record CreatedRoom(Room Room, Participant Facilitator, string Token);
 
+internal enum ChangeDeckStatus
+{
+    Changed,
+    RoomClosed,
+    NotFacilitator,
+    VotesInProgress,
+}
+
+internal sealed record ChangeDeckOutcome(ChangeDeckStatus Status, DeckChangedEvent? Change = null);
+
 internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
 {
     public const string DefaultStoryTitle = "Story 1";
@@ -279,5 +289,54 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             stories,
             current?.Id,
             result);
+    }
+
+    public async Task<ChangeDeckOutcome> ChangeDeckAsync(
+        Room room,
+        Participant participant,
+        ValidDeck deck,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participant);
+        ArgumentNullException.ThrowIfNull(deck);
+
+        if (room.Status == RoomStatus.Closed)
+        {
+            return new ChangeDeckOutcome(ChangeDeckStatus.RoomClosed);
+        }
+
+        if (!RoomPermissions.CanChangeDeck(participant.Role))
+        {
+            return new ChangeDeckOutcome(ChangeDeckStatus.NotFacilitator);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var voting = await StoryRowLock.VotingAsync(db, room.Id, cancellationToken);
+        if (voting is not null
+            && await db.Votes.AnyAsync(
+                v => v.StoryId == voting.Id && v.Round == voting.CurrentRound, cancellationToken))
+        {
+            return new ChangeDeckOutcome(ChangeDeckStatus.VotesInProgress);
+        }
+
+        // The revealed result is recomputed from the current deck, so a change would make those cards invalid.
+        if (voting is null && await StoryRowLock.LastRevealedAsync(db, room.Id, cancellationToken) is not null)
+        {
+            return new ChangeDeckOutcome(ChangeDeckStatus.VotesInProgress);
+        }
+
+        var tracked = await db.Rooms.SingleAsync(r => r.Id == room.Id, cancellationToken);
+        tracked.DeckKind = deck.DeckKind;
+        tracked.CustomDeckJson = deck.CustomDeck is null ? null : JsonSerializer.Serialize(deck.CustomDeck);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return new ChangeDeckOutcome(
+            ChangeDeckStatus.Changed,
+            new DeckChangedEvent(
+                tracked.DeckKind,
+                deck.CustomDeck,
+                [.. Decks.For(tracked).Select(c => c.Label)]));
     }
 }

@@ -39,6 +39,13 @@ internal static class RoomEndpoints
             .WithDescription(
                 "Requires the participant token, sent as the room's cookie or as 'Authorization: Bearer'.");
 
+        group.MapPut("/{code}/deck", ChangeDeckAsync)
+            .WithName("ChangeDeck")
+            .WithSummary("Change the room's card deck (facilitator only).")
+            .WithDescription(
+                "Refused while votes are in, or while a revealed result is showing (those cards have to stay valid). "
+                + "Allowed before the first vote, or after a re-vote and before anyone votes again.");
+
         return app;
     }
 
@@ -132,4 +139,52 @@ internal static class RoomEndpoints
 
     private static ParticipantSessionResponse ToSession(string code, Participant participant, string token) =>
         new(code, participant.Id, participant.DisplayName, participant.Role, token);
+
+
+    private static async Task<Results<Ok<DeckChangedEvent>, ValidationProblem, ProblemHttpResult>> ChangeDeckAsync(
+        string code,
+        ChangeDeckRequest? request,
+        RoomService rooms,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        if (!RoomRequestValidation.TryValidateDeck(
+                request?.DeckKind, request?.CustomDeck, requireKind: true, out var deck, out var errors))
+        {
+            return TypedResults.ValidationProblem(errors);
+        }
+
+        var outcome = await rooms.ChangeDeckAsync(room, participant, deck!, cancellationToken);
+        switch (outcome.Status)
+        {
+            case ChangeDeckStatus.Changed:
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).DeckChanged(outcome.Change!);
+                return TypedResults.Ok(outcome.Change!);
+            case ChangeDeckStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can change the deck",
+                    detail: "Ask the facilitator if the cards should change.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case ChangeDeckStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts changes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case ChangeDeckStatus.VotesInProgress:
+                return TypedResults.Problem(
+                    title: "A round is in progress",
+                    detail: "Change the deck before anyone has voted, or after a re-vote and before the first vote of the new round.",
+                    statusCode: StatusCodes.Status409Conflict);
+            default:
+                throw new InvalidOperationException($"Unhandled deck-change status {outcome.Status}.");
+        }
+    }
 }

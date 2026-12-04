@@ -1,0 +1,18 @@
+namespace PlanningPoker.Domain.Rooms;
+
+/// <summary>
+/// What each role may do. The API enforces these; the UI hides the matching controls so a person is not
+/// offered an action that would be refused.
+/// </summary>
+public static class RoomPermissions
+{
+    /// <summary>Facilitators and voters may cast a card; observers watch only.</summary>
+    public static bool CanVote(ParticipantRole role) => role is not ParticipantRole.Observer;
+
+    /// <summary>Only the facilitator reveals a round, starts a re-vote, or changes the deck.</summary>
+    public static bool CanReveal(ParticipantRole role) => role is ParticipantRole.Facilitator;
+
+    public static bool CanRevote(ParticipantRole role) => role is ParticipantRole.Facilitator;
+
+    public static bool CanChangeDeck(ParticipantRole role) => role is ParticipantRole.Facilitator;
+}

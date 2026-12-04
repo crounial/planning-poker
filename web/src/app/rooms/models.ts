@@ -122,3 +122,21 @@ export interface VoteCastEvent {
   storyId: string;
   round: number;
 }
+
+/** Pushed (and returned) when the facilitator starts a new round on the same story. */
+export interface RoundReset {
+  storyId: string;
+  round: number;
+}
+
+/** Pushed (and returned) when the facilitator changes the room's deck. */
+export interface DeckChangedEvent {
+  deckKind: DeckKind;
+  customDeck: string[] | null;
+  cards: string[];
+}
+
+export interface ChangeDeckRequest {
+  deckKind: DeckKind;
+  customDeck?: string[];
+}

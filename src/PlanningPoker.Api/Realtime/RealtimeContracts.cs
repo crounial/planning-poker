@@ -23,6 +23,12 @@ public interface IRoomClient
 
     /// <summary>The facilitator revealed the round: every card and the statistics, the same for everyone.</summary>
     Task Revealed(RevealedResult result);
+
+    /// <summary>The facilitator started a new voting round on the same story. Previous rounds are kept.</summary>
+    Task RoundReset(RoundReset reset);
+
+    /// <summary>The facilitator changed the room's card deck.</summary>
+    Task DeckChanged(DeckChangedEvent change);
 }
 
 /// <param name="ParticipantId">The participant whose presence changed.</param>

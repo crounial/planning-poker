@@ -188,6 +188,22 @@ internal sealed class ApiHarness : IAsyncDisposable
         return client.PostAsync($"/api/rooms/{code}/reveal", content: null, cancellationToken);
     }
 
+    public static Task<HttpResponseMessage> RevoteAsync(HttpClient client, string code, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsync($"/api/rooms/{code}/revote", content: null, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> ChangeDeckAsync(
+        HttpClient client,
+        string code,
+        object body,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PutAsJsonAsync($"/api/rooms/{code}/deck", body, Json, cancellationToken);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _factory.DisposeAsync();

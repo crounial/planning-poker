@@ -3,11 +3,14 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, throwError } from 'rxjs';
 import { toApiError } from './api-error';
 import {
+  ChangeDeckRequest,
   CreateRoomRequest,
+  DeckChangedEvent,
   JoinRoomRequest,
   ParticipantSession,
   RevealedResult,
   RoomSnapshot,
+  RoundReset,
 } from './models';
 
 /**
@@ -47,6 +50,20 @@ export class RoomsApi {
   reveal(code: string): Observable<RevealedResult> {
     return this.http
       .post<RevealedResult>(`/api/rooms/${encodeURIComponent(code)}/reveal`, {})
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Starts a new voting round on the same story. Facilitator only. */
+  revote(code: string): Observable<RoundReset> {
+    return this.http
+      .post<RoundReset>(`/api/rooms/${encodeURIComponent(code)}/revote`, {})
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Changes the room's card deck. Facilitator only. */
+  changeDeck(code: string, request: ChangeDeckRequest): Observable<DeckChangedEvent> {
+    return this.http
+      .put<DeckChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/deck`, request)
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 }
