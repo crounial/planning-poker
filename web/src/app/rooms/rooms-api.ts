@@ -8,9 +8,12 @@ import {
   DeckChangedEvent,
   JoinRoomRequest,
   ParticipantSession,
+  ReorderStoriesRequest,
   RevealedResult,
   RoomSnapshot,
   RoundReset,
+  StoriesChangedEvent,
+  StoryDraftRequest,
 } from './models';
 
 /**
@@ -64,6 +67,49 @@ export class RoomsApi {
   changeDeck(code: string, request: ChangeDeckRequest): Observable<DeckChangedEvent> {
     return this.http
       .put<DeckChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/deck`, request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  addStory(code: string, request: StoryDraftRequest): Observable<StoriesChangedEvent> {
+    return this.http
+      .post<StoriesChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/stories`, request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  editStory(
+    code: string,
+    storyId: string,
+    request: StoryDraftRequest,
+  ): Observable<StoriesChangedEvent> {
+    return this.http
+      .patch<StoriesChangedEvent>(
+        `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}`,
+        request,
+      )
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  reorderStories(code: string, request: ReorderStoriesRequest): Observable<StoriesChangedEvent> {
+    return this.http
+      .put<StoriesChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/stories/order`, request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  selectStory(code: string, storyId: string): Observable<StoriesChangedEvent> {
+    return this.http
+      .post<StoriesChangedEvent>(
+        `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}/select`,
+        {},
+      )
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  skipStory(code: string, storyId: string): Observable<StoriesChangedEvent> {
+    return this.http
+      .post<StoriesChangedEvent>(
+        `/api/rooms/${encodeURIComponent(code)}/stories/${encodeURIComponent(storyId)}/skip`,
+        {},
+      )
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 }

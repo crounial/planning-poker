@@ -123,13 +123,23 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var story = await StoryRowLock.VotingAsync(db, room.Id, cancellationToken);
-        if (story is null)
+        var current = await StoryRowLock.CurrentAsync(db, room.Id, cancellationToken);
+        if (current is null)
         {
-            var anyRevealed = await db.Stories.AnyAsync(
-                s => s.RoomId == room.Id && s.Status == StoryStatus.Revealed, cancellationToken);
-            return new RevealOutcome(anyRevealed ? RevealStatus.AlreadyRevealed : RevealStatus.NoStory);
+            return new RevealOutcome(RevealStatus.NoStory);
         }
+
+        if (current.Status == StoryStatus.Revealed)
+        {
+            return new RevealOutcome(RevealStatus.AlreadyRevealed);
+        }
+
+        if (current.Status != StoryStatus.Voting)
+        {
+            return new RevealOutcome(RevealStatus.NoStory);
+        }
+
+        var story = current;
 
         var votes = await db.Votes
             .Where(v => v.StoryId == story.Id && v.Round == story.CurrentRound)
@@ -171,15 +181,15 @@ internal sealed class VoteService(PlanningPokerDbContext db, RoomService rooms, 
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (await StoryRowLock.VotingAsync(db, room.Id, cancellationToken) is not null)
-        {
-            return new RevoteOutcome(RevoteStatus.NotRevealed);
-        }
-
-        var story = await StoryRowLock.LastRevealedAsync(db, room.Id, cancellationToken);
+        var story = await StoryRowLock.CurrentAsync(db, room.Id, cancellationToken);
         if (story is null)
         {
             return new RevoteOutcome(RevoteStatus.NoStory);
+        }
+
+        if (story.Status != StoryStatus.Revealed)
+        {
+            return new RevoteOutcome(RevoteStatus.NotRevealed);
         }
 
         // Previous votes stay on the old round; the new one starts empty on the same story.

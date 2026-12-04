@@ -162,6 +162,27 @@ describe('RoomsApi', () => {
 
     await expect(result).rejects.toMatchObject({ status: 0, title: 'Cannot reach the server' });
   });
+
+  it('adds a story with POST /api/rooms/{code}/stories', async () => {
+    const done = firstValueFrom(api.addStory('ABC234', { title: 'Login page' }));
+
+    const request = http.expectOne('/api/rooms/ABC234/stories');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ title: 'Login page' });
+    request.flush({ stories: snapshot.stories, currentStoryId: 's-1', result: null });
+
+    expect((await done).currentStoryId).toBe('s-1');
+  });
+
+  it('selects a story with POST /api/rooms/{code}/stories/{id}/select', async () => {
+    const done = firstValueFrom(api.selectStory('ABC234', 's-2'));
+
+    const request = http.expectOne('/api/rooms/ABC234/stories/s-2/select');
+    expect(request.request.method).toBe('POST');
+    request.flush({ stories: snapshot.stories, currentStoryId: 's-2', result: null });
+
+    expect((await done).currentStoryId).toBe('s-2');
+  });
 });
 
 describe('normalizeCode', () => {

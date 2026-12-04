@@ -97,13 +97,36 @@ public sealed record ParticipantInfo(
     DateTimeOffset JoinedAt,
     bool HasVoted);
 
+/// <param name="Id"></param>
+/// <param name="Title"></param>
+/// <param name="Description"></param>
+/// <param name="Status"></param>
+/// <param name="SortOrder"></param>
+/// <param name="CurrentRound"></param>
+/// <param name="FinalEstimate">Kept after a reveal when the room agreed on a numeric card.</param>
 public sealed record StoryInfo(
     Guid Id,
     string Title,
+    string? Description,
     StoryStatus Status,
     int SortOrder,
     int CurrentRound,
     string? FinalEstimate);
+
+/// <summary>Body of <c>POST /api/rooms/{code}/stories</c> and <c>PATCH /api/rooms/{code}/stories/{id}</c>.</summary>
+/// <param name="Title">Required, 1 to 200 characters after trimming.</param>
+/// <param name="Description">Optional, at most 4000 characters. Empty or omitted on add leaves it unset; on edit, empty or null clears it.</param>
+public sealed record StoryDraftRequest(string? Title, string? Description);
+
+/// <summary>Body of <c>PUT /api/rooms/{code}/stories/order</c>.</summary>
+/// <param name="StoryIds">Every story in the room, once each, in the new display order.</param>
+public sealed record ReorderStoriesRequest(IReadOnlyList<Guid>? StoryIds);
+
+/// <summary>Pushed (and returned) when the backlog or the current story changes.</summary>
+public sealed record StoriesChangedEvent(
+    IReadOnlyList<StoryInfo> Stories,
+    Guid? CurrentStoryId,
+    RevealedResult? Result);
 
 /// <summary>Body of <c>POST /api/rooms/{code}/votes</c>.</summary>
 /// <param name="Card">A card label from the room's deck. Voting again replaces the earlier card until the reveal.</param>

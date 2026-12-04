@@ -57,19 +57,33 @@ test('the facilitator can change the deck until someone votes, and a custom deck
     await ada.page.getByRole('button', { name: 'Save deck' }).click();
     await expect(ada.page.getByText('Deck: T-shirt sizes')).toBeVisible();
     await expect(grace.page.getByText('Deck: T-shirt sizes')).toBeVisible();
-    await expect(ada.page.getByRole('button', { name: 'M', exact: true })).toBeVisible();
-    await expect(grace.page.getByRole('button', { name: 'M', exact: true })).toBeVisible();
+    await expect(
+      ada.page
+        .getByRole('group', { name: 'Your card' })
+        .getByRole('button', { name: 'M', exact: true }),
+    ).toBeVisible();
+    await expect(
+      grace.page
+        .getByRole('group', { name: 'Your card' })
+        .getByRole('button', { name: 'M', exact: true }),
+    ).toBeVisible();
     await expect(ada.page.getByRole('button', { name: '5', exact: true })).toHaveCount(0);
     await shot(ada.page, 'deck-1-switched-to-tshirt');
 
-    await ada.page.getByRole('button', { name: 'M', exact: true }).click();
+    await ada.page
+      .getByRole('group', { name: 'Your card' })
+      .getByRole('button', { name: 'M', exact: true })
+      .click();
     await expect(grace.page.getByText('1 of 2 have voted')).toBeVisible();
     await expect(ada.page.getByLabel('Deck', { exact: true })).toBeDisabled();
     await expect(ada.page.getByRole('button', { name: 'Save deck' })).toBeDisabled();
     await expect(ada.page.getByText('cannot change once anyone has voted')).toBeVisible();
     await shot(ada.page, 'deck-2-blocked-after-vote');
 
-    await grace.page.getByRole('button', { name: 'M', exact: true }).click();
+    await grace.page
+      .getByRole('group', { name: 'Your card' })
+      .getByRole('button', { name: 'M', exact: true })
+      .click();
     await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
     await expect(ada.page.locator('.stat-average')).toHaveText('n/a');
     await expect(grace.page.locator('.stat-average')).toHaveText('n/a');
@@ -95,8 +109,14 @@ test('the facilitator can change the deck until someone votes, and a custom deck
     }
     await shot(ada.page, 'deck-4-custom-with-values');
 
-    await ada.page.getByRole('button', { name: 'S', exact: true }).click();
-    await grace.page.getByRole('button', { name: 'L', exact: true }).click();
+    await ada.page
+      .getByRole('group', { name: 'Your card' })
+      .getByRole('button', { name: 'S', exact: true })
+      .click();
+    await grace.page
+      .getByRole('group', { name: 'Your card' })
+      .getByRole('button', { name: 'L', exact: true })
+      .click();
     await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
     await expect(ada.page.locator('.stat-average')).toHaveText('2');
     await expect(grace.page.locator('.stat-average')).toHaveText('2');

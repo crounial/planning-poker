@@ -65,10 +65,20 @@ export interface ParticipantInfo {
 export interface StoryInfo {
   id: string;
   title: string;
+  description: string | null;
   status: StoryStatus;
   sortOrder: number;
   currentRound: number;
   finalEstimate: string | null;
+}
+
+export interface StoryDraftRequest {
+  title: string;
+  description?: string | null;
+}
+
+export interface ReorderStoriesRequest {
+  storyIds: string[];
 }
 
 export interface RoomSnapshot {
@@ -117,6 +127,14 @@ export interface RevealedResult {
 }
 
 /** Pushed when someone votes: who, never which card. */
+
+/** Pushed (and returned) when the backlog or the current story changes. */
+export interface StoriesChangedEvent {
+  stories: StoryInfo[];
+  currentStoryId: string | null;
+  result: RevealedResult | null;
+}
+
 export interface VoteCastEvent {
   participantId: string;
   storyId: string;

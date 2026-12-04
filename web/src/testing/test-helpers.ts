@@ -85,6 +85,7 @@ export const snapshot: RoomSnapshot = {
     {
       id: 's-1',
       title: 'Story 1',
+      description: null,
       status: 'Voting',
       sortOrder: 1,
       currentRound: 1,

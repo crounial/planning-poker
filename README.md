@@ -2,13 +2,15 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 8 of 12 (decks). A facilitator creates a room; others join as a voter or an observer. Everyone
-sees people join and go online live. The room estimates one story ("Story 1") with Fibonacci, T-shirt, or a
-custom deck (labels can carry optional numeric values, for example `S=1`). The facilitator can change the deck
-before anyone has voted, or after a re-vote and before the first vote of the new round; a change is blocked
-once anyone has voted, or while a result is showing. Votes stay hidden until the facilitator reveals them.
-Observers watch but cannot vote. Several stories, a timer, and exports come in later chunks. The design, data
-model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
+**Status:** chunk 9 of 12 (story list). A facilitator creates a room; others join as a voter or an observer.
+Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit, reorder,
+skip, and select the current story, and the board follows that story. A new room still starts with "Story 1".
+Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can carry optional
+numeric values, for example `S=1`). The facilitator can change the deck before anyone has voted, or after a
+re-vote and before the first vote of the new round; a change is blocked once anyone has voted, or while a
+result is showing. Votes stay hidden until the facilitator reveals them. Observers watch but cannot vote. A
+timer and exports come in later chunks. The design, data model, hosting estimates, and the chunk list are in
+[`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
@@ -85,7 +87,8 @@ What the UI does today:
 - **Landing page (`/`):** start a room (name, your name, card deck, optional passphrase) or join one with a code
   and a display name (Voter or Observer).
 - **Room page (`/r/<code>`):** loads the room from `GET /api/rooms/{code}` (room, participants, custom deck,
-  stories), then connects to the live hub. Participants are listed under **Online** and **Offline**, and the page
+  stories), then connects to the live hub. The backlog is on the room page; the board follows the current story.
+  Participants are listed under **Online** and **Offline**, and the page
   says whether the live connection is up (with a Reconnect button if it gave up). Opening the link without being
   a participant shows the join form first. To try it, open the room link in a second browser profile (or a
   private window, which has its own cookies) and join under another name.
@@ -235,9 +238,9 @@ How identity works (there are no accounts):
 
 ## Voting API
 
-Chunk 6 adds voting, and chunk 7 adds re-vote plus a facilitator-only deck change. A new room starts with one
-story, "Story 1", already open for votes. These endpoints need the participant token (cookie or
-`Authorization: Bearer`), like `GET /api/rooms/{code}`.
+Chunk 6 adds voting, chunk 7 adds re-vote plus a facilitator-only deck change, and chunk 9 adds the story
+list. A new room starts with one story, "Story 1", already open for votes. These endpoints need the
+participant token (cookie or `Authorization: Bearer`), like `GET /api/rooms/{code}`.
 
 ```powershell
 # Grace votes (voting again replaces her card until the reveal); then Ada, the facilitator, reveals
@@ -251,14 +254,24 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.cod
 # Ada may also change the deck before anyone has voted (or after a re-vote, before the first vote)
 Invoke-RestMethod -Method Put -Uri "http://localhost:5080/api/rooms/$($room.code)/deck" -ContentType 'application/json' `
   -Body '{"deckKind":"TShirt"}' -WebSession $ada
+
+# Ada adds a second story, then (after a reveal) moves the board onto it
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/stories" -ContentType 'application/json' `
+  -Body '{"title":"Login page"}' -WebSession $ada
+Invoke-RestMethod -Method Post -Uri "http://localhost:5080/api/rooms/$($room.code)/stories/$($storyId)/select" -WebSession $ada
 ```
 
-| Endpoint                        | Purpose                                                | Success | Errors                                                                                      |
-| ------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------- |
-| `POST /api/rooms/{code}/votes`  | Cast or replace your card for the current round        | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed    |
-| `POST /api/rooms/{code}/reveal` | Reveal the round (facilitator only)                    | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed       |
-| `POST /api/rooms/{code}/revote` | Start a new round on the same story (facilitator only) | 200     | 401, 403 not the facilitator, 404, 409 still hidden, no revealed story, or room closed      |
-| `PUT /api/rooms/{code}/deck`    | Change the room's card deck (facilitator only)         | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 votes in / result showing, or closed |
+| Endpoint                                     | Purpose                                                 | Success | Errors                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- |
+| `POST /api/rooms/{code}/votes`               | Cast or replace your card for the current round         | 204     | 400 missing or unknown card, 401, 403 observer, 404, 409 room closed or already revealed    |
+| `POST /api/rooms/{code}/reveal`              | Reveal the round (facilitator only)                     | 200     | 401, 403 not the facilitator, 404, 409 no votes yet, already revealed, or room closed       |
+| `POST /api/rooms/{code}/revote`              | Start a new round on the same story (facilitator only)  | 200     | 401, 403 not the facilitator, 404, 409 still hidden, no revealed story, or room closed      |
+| `PUT /api/rooms/{code}/deck`                 | Change the room's card deck (facilitator only)          | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 votes in / result showing, or closed |
+| `POST /api/rooms/{code}/stories`             | Add a pending story (facilitator only)                  | 200     | 400 validation, 401, 403 not the facilitator, 404, 409 closed                               |
+| `PATCH /api/rooms/{code}/stories/{id}`       | Edit title and description (facilitator only)           | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
+| `PUT /api/rooms/{code}/stories/order`        | Set the display order of every story (facilitator only) | 200     | 400 validation, 401, 403, 404, 409 closed                                                   |
+| `POST /api/rooms/{code}/stories/{id}/select` | Make a story current (facilitator only)                 | 200     | 401, 403, 404, 409 votes in on the current story, or closed                                 |
+| `POST /api/rooms/{code}/stories/{id}/skip`   | Skip a story (facilitator only)                         | 200     | 401, 403, 404, 409 already revealed, or closed                                              |
 
 - **Hidden until the reveal:** the snapshot and the hub never contain another person's card while a round is
   open. They carry `hasVoted` per participant, and `you.vote` holds only the caller's own card. Everyone gets the
@@ -282,9 +295,14 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:5080/api/rooms/$($room.code
   picker.
 - **Races:** voting, revealing, re-voting and a deck change lock the story row, so a vote either lands before
   the reveal or is rejected with 409. It can never change a result after it was shown.
-- **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, and change the deck. A
-  **voter** may only vote. An **observer** may watch the board (including the revealed result) but cannot vote
-  or change anything. The UI hides the controls a role cannot use.
+- **Story list:** the facilitator adds, edits, reorders, skips, and selects the current story. New stories start
+  as pending and do not become current until they are selected. Selecting another story is refused while the
+  current one has votes that have not been revealed; after a reveal (or a skip), the board can move on. A
+  revealed story keeps its `finalEstimate` when you leave it or come back to it. Skipping the current story
+  moves the board to the next pending one, if any. Everyone sees the list live (`storiesChanged`).
+- **Roles:** the **facilitator** (the creator) may vote, reveal, start a re-vote, change the deck, and manage
+  stories. A **voter** may only vote. An **observer** may watch the board (including the revealed result) but
+  cannot vote or change anything. The UI hides the controls a role cannot use.
 
 ## Live updates (SignalR)
 
@@ -301,6 +319,7 @@ commands stay on REST.
 | `revealed`               | To the room when the facilitator reveals: every vote and the statistics                   |
 | `roundReset`             | To the room when the facilitator starts a new round: the story and the new round number   |
 | `deckChanged`            | To the room when the facilitator changes the deck: the kind, custom labels, and cards     |
+| `storiesChanged`         | To the room when the backlog or the current story changes: stories, current id, result    |
 
 - **Who may connect:** only participants of that room, with the same token REST uses: the `pp_<code>` HTTP-only
   cookie (browsers) or `Authorization: Bearer <token>`. Anyone else gets `401` from the hub's negotiate request.
@@ -374,6 +393,7 @@ web/src/app/join-form               join form (typed code, or the code from the 
 web/src/app/room                    room page (/r/<code>): participants and live status
 web/src/app/board                   the estimation board: cards, who has voted, reveal, result
 web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt, custom)
+web/src/app/story-list              room backlog: add, edit, reorder, skip, select current
 web/src/app/rooms                   API client, models, error mapping, in-memory session store,
                                     SignalR wrapper (room-hub) and live room state (room-live)
 web/e2e, web/playwright.config.ts   Playwright browser tests

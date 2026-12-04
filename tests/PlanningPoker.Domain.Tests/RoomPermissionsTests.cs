@@ -17,10 +17,12 @@ public sealed class RoomPermissionsTests
     [InlineData(ParticipantRole.Facilitator, true)]
     [InlineData(ParticipantRole.Voter, false)]
     [InlineData(ParticipantRole.Observer, false)]
-    public void Only_the_facilitator_may_reveal_revote_or_change_the_deck(ParticipantRole role, bool allowed)
+    public void Only_the_facilitator_may_reveal_revote_change_the_deck_or_manage_stories(
+        ParticipantRole role, bool allowed)
     {
         Assert.Equal(allowed, RoomPermissions.CanReveal(role));
         Assert.Equal(allowed, RoomPermissions.CanRevote(role));
         Assert.Equal(allowed, RoomPermissions.CanChangeDeck(role));
+        Assert.Equal(allowed, RoomPermissions.CanManageStories(role));
     }
 }

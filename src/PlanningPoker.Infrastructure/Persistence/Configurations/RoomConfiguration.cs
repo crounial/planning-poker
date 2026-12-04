@@ -38,6 +38,13 @@ internal sealed class RoomConfiguration : IEntityTypeConfiguration<Room>
             .OnDelete(DeleteBehavior.NoAction);
         builder.HasIndex(r => r.FacilitatorParticipantId);
 
+        // NoAction avoids a delete cycle with Stories (the room also cascades to its stories).
+        builder.HasOne(r => r.CurrentStory)
+            .WithMany()
+            .HasForeignKey(r => r.CurrentStoryId)
+            .OnDelete(DeleteBehavior.NoAction);
+        builder.HasIndex(r => r.CurrentStoryId);
+
         builder.HasMany(r => r.Participants)
             .WithOne(p => p.Room)
             .HasForeignKey(p => p.RoomId)

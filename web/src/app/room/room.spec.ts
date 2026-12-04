@@ -107,6 +107,7 @@ describe('RoomPage', () => {
         {
           id: 's2',
           title: 'Login page',
+          description: null,
           status: 'Pending',
           sortOrder: 2,
           currentRound: 1,

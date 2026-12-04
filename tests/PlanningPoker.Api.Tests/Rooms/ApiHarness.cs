@@ -64,6 +64,8 @@ internal sealed class ApiHarness : IAsyncDisposable
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
+            // Tests create many hosts; watching appsettings with inotify quickly hits the user limit.
+            builder.UseSetting("hostBuilder:reloadConfigOnChange", "false");
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -202,6 +204,41 @@ internal sealed class ApiHarness : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(client);
         return client.PutAsJsonAsync($"/api/rooms/{code}/deck", body, Json, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> AddStoryAsync(
+        HttpClient client, string code, object body, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsJsonAsync($"/api/rooms/{code}/stories", body, Json, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> EditStoryAsync(
+        HttpClient client, string code, Guid storyId, object body, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PatchAsJsonAsync($"/api/rooms/{code}/stories/{storyId}", body, Json, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> ReorderStoriesAsync(
+        HttpClient client, string code, object body, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PutAsJsonAsync($"/api/rooms/{code}/stories/order", body, Json, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> SelectStoryAsync(
+        HttpClient client, string code, Guid storyId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsync($"/api/rooms/{code}/stories/{storyId}/select", content: null, cancellationToken);
+    }
+
+    public static Task<HttpResponseMessage> SkipStoryAsync(
+        HttpClient client, string code, Guid storyId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.PostAsync($"/api/rooms/{code}/stories/{storyId}/skip", content: null, cancellationToken);
     }
 
     public async ValueTask DisposeAsync()

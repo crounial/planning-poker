@@ -6,6 +6,7 @@ import {
   RevealedResult,
   RoomSnapshot,
   RoundReset,
+  StoriesChangedEvent,
   VoteCastEvent,
 } from './models';
 
@@ -29,7 +30,7 @@ function byJoinOrder(a: ParticipantInfo, b: ParticipantInfo): number {
  * The page starts it with the snapshot it already loaded over REST, so there is something to show at once.
  * The server then pushes a fresh `snapshot` for this participant as soon as the connection opens (and again
  * after every automatic reconnect), and small `participantJoined` / `presenceChanged` / `voteCast` / `revealed`
- * / `roundReset` / `deckChanged` events after that. `voteCast` carries who voted, never the card.
+ * / `roundReset` / `deckChanged` / `storiesChanged` events after that. `voteCast` carries who voted, never the card.
  */
 @Injectable()
 export class RoomLive implements OnDestroy {
@@ -128,6 +129,45 @@ export class RoomLive implements OnDestroy {
     this.note.set('A new voting round has started');
   }
 
+  /** Applies a backlog or current-story change from the hub or from a story-list call's own response. */
+  applyStoriesChanged(change: StoriesChangedEvent): void {
+    const snapshot = this.state();
+    if (snapshot === null || storiesUnchanged(snapshot, change)) {
+      return;
+    }
+
+    const currentChanged = snapshot.currentStoryId !== change.currentStoryId;
+    const resultChanged = resultKey(snapshot.result) !== resultKey(change.result);
+    let you = snapshot.you;
+    let participants = snapshot.participants;
+    if (currentChanged || resultChanged) {
+      if (change.result) {
+        const voters = new Set(change.result.votes.map((vote) => vote.participantId));
+        const mine = change.result.votes.find(
+          (vote) => vote.participantId === snapshot.you.participantId,
+        );
+        you = { ...you, vote: mine?.card ?? null };
+        participants = participants.map((person) => ({
+          ...person,
+          hasVoted: voters.has(person.id),
+        }));
+      } else {
+        you = { ...you, vote: null };
+        participants = participants.map((person) => ({ ...person, hasVoted: false }));
+      }
+    }
+
+    this.state.set({
+      ...snapshot,
+      stories: change.stories,
+      currentStoryId: change.currentStoryId,
+      result: change.result,
+      you,
+      participants,
+    });
+    this.note.set('The story list was updated');
+  }
+
   /** Applies a deck change from the hub or from the change-deck call's own response. */
   applyDeckChanged(change: DeckChangedEvent): void {
     const snapshot = this.state();
@@ -205,6 +245,11 @@ export class RoomLive implements OnDestroy {
     connection.on('deckChanged', (...args) => {
       if (current()) {
         this.applyDeckChanged(args[0] as DeckChangedEvent);
+      }
+    });
+    connection.on('storiesChanged', (...args) => {
+      if (current()) {
+        this.applyStoriesChanged(args[0] as StoriesChangedEvent);
       }
     });
     connection.onreconnecting(() => {
@@ -288,4 +333,31 @@ export class RoomLive implements OnDestroy {
 
 function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+function resultKey(result: RevealedResult | null): string {
+  return result === null ? '' : `${result.storyId}:${result.round}`;
+}
+
+function storiesUnchanged(snapshot: RoomSnapshot, change: StoriesChangedEvent): boolean {
+  if (
+    snapshot.currentStoryId !== change.currentStoryId ||
+    resultKey(snapshot.result) !== resultKey(change.result) ||
+    snapshot.stories.length !== change.stories.length
+  ) {
+    return false;
+  }
+
+  return snapshot.stories.every((story, index) => {
+    const next = change.stories[index];
+    return (
+      story.id === next.id &&
+      story.title === next.title &&
+      story.description === next.description &&
+      story.status === next.status &&
+      story.sortOrder === next.sortOrder &&
+      story.currentRound === next.currentRound &&
+      story.finalEstimate === next.finalEstimate
+    );
+  });
 }

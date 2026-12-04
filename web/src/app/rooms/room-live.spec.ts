@@ -281,6 +281,45 @@ describe('RoomLive', () => {
       expect(live.announcement()).toBe('A new voting round has started');
     });
 
+    it('replaces the backlog when stories change, and clears votes when the current story moves', () => {
+      const voted: RoomSnapshot = {
+        ...voting,
+        you: { ...voting.you, vote: '5' },
+        participants: voting.participants.map((person) =>
+          person.id === 'p-1' ? { ...person, hasVoted: true } : person,
+        ),
+      };
+      live.start('ABC234', voted);
+      const change = {
+        stories: [
+          { ...voted.stories[0], status: 'Revealed' as const, finalEstimate: '5' },
+          {
+            id: 's-2',
+            title: 'Login page',
+            description: null,
+            status: 'Voting' as const,
+            sortOrder: 2,
+            currentRound: 1,
+            finalEstimate: null,
+          },
+        ],
+        currentStoryId: 's-2',
+        result: null,
+      };
+
+      hubs.last().emit('storiesChanged', change);
+      const first = live.snapshot();
+      live.applyStoriesChanged(change);
+
+      expect(first?.currentStoryId).toBe('s-2');
+      expect(first?.result).toBeNull();
+      expect(first?.you.vote).toBeNull();
+      expect(first?.participants.every((person) => !person.hasVoted)).toBe(true);
+      expect(first?.stories.map((story) => story.title)).toEqual(['Story 1', 'Login page']);
+      expect(live.snapshot()).toBe(first);
+      expect(live.announcement()).toBe('The story list was updated');
+    });
+
     it('updates the cards when the deck changes, and ignores a repeat', () => {
       live.start('ABC234', voting);
       const change = {

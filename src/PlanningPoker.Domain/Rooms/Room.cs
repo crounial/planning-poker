@@ -28,6 +28,11 @@ public class Room
 
     public DateTimeOffset? ClosedAt { get; set; }
 
+    /// <summary>The story the board is on, or null when none is selected.</summary>
+    public Guid? CurrentStoryId { get; set; }
+
+    public Story? CurrentStory { get; set; }
+
     public ICollection<Participant> Participants { get; } = [];
 
     public ICollection<Story> Stories { get; } = [];

@@ -343,6 +343,55 @@ button:disabled {
   margin-bottom: 0.4rem;
 }
 
+.stories li {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.story-main {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.story-title {
+  font-weight: 600;
+}
+
+.story-description {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.story-actions,
+.story-edit .actions,
+.story-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.story-edit,
+.story-add {
+  flex-direction: column;
+}
+
+.story-edit label,
+.story-add label {
+  font-size: 0.9rem;
+}
+
+.story-list h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+
+.stories li[aria-current='true'] {
+  border-color: var(--accent);
+}
+
 .role {
   margin-left: auto;
   color: var(--muted);

@@ -15,4 +15,7 @@ public static class RoomPermissions
     public static bool CanRevote(ParticipantRole role) => role is ParticipantRole.Facilitator;
 
     public static bool CanChangeDeck(ParticipantRole role) => role is ParticipantRole.Facilitator;
+
+    /// <summary>Only the facilitator adds, edits, reorders, skips, or selects stories.</summary>
+    public static bool CanManageStories(ParticipantRole role) => role is ParticipantRole.Facilitator;
 }

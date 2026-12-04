@@ -11,6 +11,7 @@ builder.Services.AddPlanningPokerInfrastructure();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RoomService>();
 builder.Services.AddScoped<VoteService>();
+builder.Services.AddScoped<StoryService>();
 builder.Services.AddProblemDetails();
 
 // Real time: one in-process hub on a single instance (no Azure SignalR). Hub connections authenticate with the
@@ -50,6 +51,7 @@ if (app.Environment.IsDevelopment())
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapRoomEndpoints();
 app.MapVoteEndpoints();
+app.MapStoryEndpoints();
 app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
 
 await app.RunAsync();

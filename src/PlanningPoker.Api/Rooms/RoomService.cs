@@ -70,8 +70,8 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             };
             room.Participants.Add(facilitator);
 
-            // The slice estimates one ad-hoc story, so every room starts with it open for voting.
-            room.Stories.Add(new Story
+            // Every room starts with one story open for voting; the facilitator can add more later.
+            var firstStory = new Story
             {
                 Id = Guid.CreateVersion7(),
                 Title = DefaultStoryTitle,
@@ -79,7 +79,8 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 SortOrder = 1,
                 CurrentRound = 1,
                 CreatedAt = now,
-            });
+            };
+            room.Stories.Add(firstStory);
 
             try
             {
@@ -89,6 +90,7 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 db.Rooms.Add(room);
                 await db.SaveChangesAsync(cancellationToken);
                 room.FacilitatorParticipantId = facilitator.Id;
+                room.CurrentStoryId = firstStory.Id;
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 return new CreatedRoom(room, facilitator, token);
@@ -194,16 +196,12 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
         return you is null ? null : await BuildSnapshotAsync(you.Room, you, cancellationToken);
     }
 
-    /// <summary>
-    /// The story being estimated: the first one still voting, else the last one revealed, else none.
-    /// (With one story per room this is simply that story; the story list arrives in a later chunk.)
-    /// </summary>
-    public static Story? CurrentStory(IEnumerable<Story> stories)
+    /// <summary>The story the board is on, or null when the room has not selected one.</summary>
+    public static Story? CurrentStory(Room room, IEnumerable<Story> stories)
     {
+        ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(stories);
-        var ordered = stories.OrderBy(s => s.SortOrder).ThenBy(s => s.CreatedAt).ToList();
-        return ordered.FirstOrDefault(s => s.Status == StoryStatus.Voting)
-            ?? ordered.LastOrDefault(s => s.Status == StoryStatus.Revealed);
+        return room.CurrentStoryId is Guid id ? stories.FirstOrDefault(s => s.Id == id) : null;
     }
 
     /// <summary>Every card of a round with the statistics. Only call this for a revealed story.</summary>
@@ -235,9 +233,9 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             .ThenBy(s => s.CreatedAt)
             .ToListAsync(cancellationToken);
         var stories = storyRows
-            .Select(s => new StoryInfo(s.Id, s.Title, s.Status, s.SortOrder, s.CurrentRound, s.FinalEstimate))
+            .Select(s => new StoryInfo(s.Id, s.Title, s.Description, s.Status, s.SortOrder, s.CurrentRound, s.FinalEstimate))
             .ToList();
-        var current = CurrentStory(storyRows);
+        var current = CurrentStory(room, storyRows);
 
         // Who has voted, and the caller's own card. Other people's cards are never read into the snapshot here.
         var voters = new HashSet<Guid>();
@@ -312,16 +310,16 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var voting = await StoryRowLock.VotingAsync(db, room.Id, cancellationToken);
-        if (voting is not null
+        var current = await StoryRowLock.CurrentAsync(db, room.Id, cancellationToken);
+        if (current is { Status: StoryStatus.Voting }
             && await db.Votes.AnyAsync(
-                v => v.StoryId == voting.Id && v.Round == voting.CurrentRound, cancellationToken))
+                v => v.StoryId == current.Id && v.Round == current.CurrentRound, cancellationToken))
         {
             return new ChangeDeckOutcome(ChangeDeckStatus.VotesInProgress);
         }
 
         // The revealed result is recomputed from the current deck, so a change would make those cards invalid.
-        if (voting is null && await StoryRowLock.LastRevealedAsync(db, room.Id, cancellationToken) is not null)
+        if (current is { Status: StoryStatus.Revealed })
         {
             return new ChangeDeckOutcome(ChangeDeckStatus.VotesInProgress);
         }
@@ -338,5 +336,26 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 tracked.DeckKind,
                 deck.CustomDeck,
                 [.. Decks.For(tracked).Select(c => c.Label)]));
+    }
+
+    /// <summary>Stories, the current id, and a result if the current story is revealed.</summary>
+    public async Task<StoriesChangedEvent> BuildStoriesChangedAsync(Room room, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+
+        var storyRows = await db.Stories
+            .AsNoTracking()
+            .Where(s => s.RoomId == room.Id)
+            .OrderBy(s => s.SortOrder)
+            .ThenBy(s => s.CreatedAt)
+            .ToListAsync(cancellationToken);
+        var stories = storyRows
+            .Select(s => new StoryInfo(s.Id, s.Title, s.Description, s.Status, s.SortOrder, s.CurrentRound, s.FinalEstimate))
+            .ToList();
+        var current = CurrentStory(room, storyRows);
+        var result = current is { Status: StoryStatus.Revealed }
+            ? await BuildResultAsync(room, current, cancellationToken)
+            : null;
+        return new StoriesChangedEvent(stories, current?.Id, result);
     }
 }

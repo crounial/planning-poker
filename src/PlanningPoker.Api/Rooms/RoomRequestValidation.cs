@@ -18,6 +18,9 @@ internal sealed record ValidJoinRoom(string DisplayName, ParticipantRole Role, s
 /// <summary>Validated, normalized input for a room's card deck.</summary>
 internal sealed record ValidDeck(DeckKind DeckKind, IReadOnlyList<string>? CustomDeck);
 
+/// <summary>Validated title and optional description for adding or editing a story.</summary>
+internal sealed record ValidStoryDraft(string Title, string? Description);
+
 internal static class RoomRequestValidation
 {
     public const int MaxNameLength = 100;
@@ -28,6 +31,8 @@ internal static class RoomRequestValidation
     public const int MaxCustomCards = 20;
     public const int MaxCardLength = 32;
     public const int MaxTimerSeconds = 3600;
+    public const int MaxStoryTitleLength = 200;
+    public const int MaxStoryDescriptionLength = 4000;
 
     public static bool TryValidate(
         CreateRoomRequest? request,
@@ -212,5 +217,90 @@ internal static class RoomRequestValidation
         }
 
         return stored;
+    }
+
+    public static bool TryValidate(StoryDraftRequest? request, out ValidStoryDraft? valid, out Dictionary<string, string[]> errors)
+    {
+        errors = [];
+        valid = null;
+        if (request is null)
+        {
+            errors[""] = ["A JSON request body is required."];
+            return false;
+        }
+
+        var title = ValidateStoryTitle(request.Title, nameof(request.Title), errors);
+        var description = ValidateStoryDescription(request.Description, nameof(request.Description), errors);
+        if (errors.Count > 0)
+        {
+            return false;
+        }
+
+        valid = new ValidStoryDraft(title!, description);
+        return true;
+    }
+
+    public static bool TryValidate(
+        ReorderStoriesRequest? request,
+        IReadOnlyCollection<Guid> existingIds,
+        out IReadOnlyList<Guid>? order,
+        out Dictionary<string, string[]> errors)
+    {
+        ArgumentNullException.ThrowIfNull(existingIds);
+        errors = [];
+        order = null;
+        if (request is null)
+        {
+            errors[""] = ["A JSON request body is required."];
+            return false;
+        }
+
+        var ids = request.StoryIds ?? [];
+        if (ids.Count != existingIds.Count
+            || ids.Distinct().Count() != ids.Count
+            || ids.Except(existingIds).Any()
+            || existingIds.Except(ids).Any())
+        {
+            errors[nameof(request.StoryIds)] =
+                ["StoryIds must list every story in the room exactly once."];
+            return false;
+        }
+
+        order = [.. ids];
+        return true;
+    }
+
+    internal static string? ValidateStoryTitle(string? raw, string field, Dictionary<string, string[]> errors)
+    {
+        var title = (raw ?? string.Empty).Trim();
+        if (title.Length is 0 or > MaxStoryTitleLength || title.Any(char.IsControl))
+        {
+            errors[field] = [$"Title is required and must be at most {MaxStoryTitleLength} characters."];
+            return null;
+        }
+
+        return title;
+    }
+
+    internal static string? ValidateStoryDescription(string? raw, string field, Dictionary<string, string[]> errors)
+    {
+        if (raw is null)
+        {
+            return null;
+        }
+
+        var description = raw.Trim();
+        if (description.Length == 0)
+        {
+            return null;
+        }
+
+        if (description.Length > MaxStoryDescriptionLength || description.Any(char.IsControl))
+        {
+            errors[field] = [$"Description must be at most {MaxStoryDescriptionLength} characters."];
+            return null;
+        }
+
+        return description;
     }
 }

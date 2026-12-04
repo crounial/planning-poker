@@ -86,6 +86,9 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<Guid?>("CurrentStoryId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("CustomDeckJson")
                         .HasColumnType("nvarchar(max)");
 
@@ -118,6 +121,8 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("CurrentStoryId");
 
                     b.HasIndex("FacilitatorParticipantId");
 
@@ -237,10 +242,17 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Room", b =>
                 {
+                    b.HasOne("PlanningPoker.Domain.Rooms.Story", "CurrentStory")
+                        .WithMany()
+                        .HasForeignKey("CurrentStoryId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("PlanningPoker.Domain.Rooms.Participant", null)
                         .WithMany()
                         .HasForeignKey("FacilitatorParticipantId")
                         .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("CurrentStory");
                 });
 
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Story", b =>

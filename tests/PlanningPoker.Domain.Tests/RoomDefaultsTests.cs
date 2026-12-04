@@ -11,6 +11,7 @@ public sealed class RoomDefaultsTests
 
         Assert.Equal(RoomStatus.Open, room.Status);
         Assert.Null(room.FacilitatorParticipantId);
+        Assert.Null(room.CurrentStoryId);
         Assert.Null(room.ClosedAt);
         Assert.Empty(room.Participants);
         Assert.Empty(room.Stories);
