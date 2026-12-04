@@ -201,6 +201,41 @@ describe('RoomHistory', () => {
 
   afterEach(() => http.verify());
 
+  it('shows the issue key and a github.com link on a story that came from GitHub, and only that', async () => {
+    const withIssue: HistoryPayload = {
+      ...twoRounds,
+      stories: [
+        { ...twoRounds.stories[0] },
+        {
+          ...twoRounds.stories[0],
+          id: 's-2',
+          title: 'Fix the login page',
+          externalKey: 'acme/app#12',
+          externalUrl: 'https://github.com/acme/app/issues/12',
+        },
+        {
+          ...twoRounds.stories[0],
+          id: 's-3',
+          title: 'Odd one',
+          externalKey: 'acme/app#13',
+          externalUrl: 'https://evil.example/acme/app/issues/13',
+        },
+      ],
+    };
+    await show(ada, withIssue);
+
+    const sources = root.querySelectorAll('.history-source');
+    expect(sources).toHaveLength(2);
+    const link = sources[0].querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('https://github.com/acme/app/issues/12');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.textContent).toContain('View acme/app#12 on GitHub');
+    expect(sources[0].textContent).toContain('acme/app#12');
+    // A key is shown, but an address that is not github.com is never linked.
+    expect(sources[1].querySelector('a')).toBeNull();
+    expect(sources[1].textContent).toContain('acme/app#13');
+  });
+
   it('lists both rounds after a re-vote, including earlier cards', async () => {
     await show();
 

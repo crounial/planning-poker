@@ -440,6 +440,210 @@ describe('StoryList', () => {
     expect(rowTitles()).toContain('Fix the login page');
   });
 
+  describe('adding several links', () => {
+    const threeLinks = 'acme/app#3\nacme/app#1\nacme/hidden#2';
+
+    async function pasteAndSubmit(text = threeLinks): Promise<void> {
+      await show();
+      button('+ New')?.click();
+      await settle(fixture);
+      typeInto(root, '#story-link', text);
+      await settle(fixture);
+      root.querySelector<HTMLButtonElement>('.story-form button[type="submit"]')?.click();
+      await settle(fixture);
+    }
+
+    const results = [
+      { input: 'acme/app#3', status: 'Added', key: 'acme/app#3', title: 'Three', storyId: 's-3' },
+      { input: 'acme/app#1', status: 'Added', key: 'acme/app#1', title: 'One', storyId: 's-1x' },
+      {
+        input: 'acme/hidden#2',
+        status: 'NotFound',
+        message: 'Not found, or the app is not installed on acme/hidden.',
+      },
+    ];
+
+    function flushThree(): void {
+      http.expectOne('/api/rooms/ABC234/stories/github').flush({
+        results,
+        added: 2,
+        change: {
+          stories: [
+            ...ada.stories,
+            githubStory({ id: 's-3', title: 'Three', sortOrder: 3, externalKey: 'acme/app#3' }),
+            githubStory({ id: 's-1x', title: 'One', sortOrder: 4, externalKey: 'acme/app#1' }),
+          ],
+          storyCounts: { active: 4, completed: 0, all: 4 },
+          currentStoryId: 's-1',
+          result: null,
+        },
+      });
+    }
+
+    it('sends the links in pasted order in one request and shows a result for each', async () => {
+      await pasteAndSubmit();
+
+      const request = http.expectOne('/api/rooms/ABC234/stories/github');
+      expect(request.request.body).toEqual({
+        links: ['acme/app#3', 'acme/app#1', 'acme/hidden#2'],
+      });
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Adding… 0 of 3 so far');
+      request.flush({
+        results,
+        added: 2,
+        change: {
+          stories: [
+            ...ada.stories,
+            githubStory({ id: 's-3', title: 'Three', sortOrder: 3 }),
+            githubStory({ id: 's-1x', title: 'One', sortOrder: 4 }),
+          ],
+          storyCounts: { active: 4, completed: 0, all: 4 },
+          currentStoryId: 's-1',
+          result: null,
+        },
+      });
+      refreshFromLive();
+      await settle(fixture);
+
+      expect(root.querySelector('dialog.story-dialog')?.hasAttribute('open')).toBe(true);
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Added 2 of 3');
+      expect(root.querySelectorAll('.bulk-item')).toHaveLength(3);
+      expect(root.querySelector('.bulk-retry')?.textContent).toContain('Retry failed (1)');
+      expect(rowTitles()).toEqual(expect.arrayContaining(['Three', 'One']));
+    });
+
+    it('counts the stories that land while the request is still running', async () => {
+      await pasteAndSubmit();
+      const request = http.expectOne('/api/rooms/ABC234/stories/github');
+
+      live.applyStoriesChanged({
+        stories: [...ada.stories, githubStory({ id: 's-3', title: 'Three', sortOrder: 3 })],
+        storyCounts: { active: 3, completed: 0, all: 3 },
+        currentStoryId: 's-1',
+        result: null,
+      });
+      refreshFromLive();
+      await settle(fixture);
+
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Adding… 1 of 3 so far');
+      expect(root.querySelector('progress')?.value).toBe(1);
+      request.flush({ results: [], added: 0, change: null });
+    });
+
+    it('retries only the failed links and puts their new results in place', async () => {
+      await pasteAndSubmit();
+      flushThree();
+      refreshFromLive();
+      await settle(fixture);
+
+      root.querySelector<HTMLButtonElement>('.bulk-retry')!.click();
+      await settle(fixture);
+      const retry = http.expectOne('/api/rooms/ABC234/stories/github');
+      expect(retry.request.body).toEqual({ links: ['acme/hidden#2'] });
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Adding… 2 of 3 so far');
+      retry.flush({
+        results: [{ input: 'acme/hidden#2', status: 'Added', key: 'acme/hidden#2', title: 'Two' }],
+        added: 1,
+        change: null,
+      });
+      await settle(fixture);
+
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Added 3 of 3');
+      expect(
+        Array.from(root.querySelectorAll('.bulk-item')).map((item) =>
+          item.getAttribute('data-status'),
+        ),
+      ).toEqual(['Added', 'Added', 'Added']);
+      expect(root.querySelector('.bulk-retry')).toBeNull();
+    });
+
+    it('goes back to the form with the reason when the whole request fails', async () => {
+      await pasteAndSubmit();
+      http
+        .expectOne('/api/rooms/ABC234/stories/github')
+        .flush(
+          { title: 'Room is closed', detail: 'This room no longer accepts changes.' },
+          { status: 409, statusText: 'Conflict' },
+        );
+      await settle(fixture);
+
+      expect(root.querySelector('.bulk-results')).toBeNull();
+      expect(root.querySelector('#story-link')).not.toBeNull();
+      expect(root.querySelector('.story-form [role="alert"]')?.textContent).toContain(
+        'no longer accepts changes',
+      );
+    });
+
+    it('starts a fresh form when the dialog is opened again after a finished run', async () => {
+      await pasteAndSubmit();
+      flushThree();
+      refreshFromLive();
+      await settle(fixture);
+
+      root.querySelector<HTMLButtonElement>('.actions button.secondary')!.click();
+      await settle(fixture);
+      button('+ New')?.click();
+      await settle(fixture);
+
+      expect(root.querySelector('.bulk-results')).toBeNull();
+      expect((root.querySelector('#story-link') as HTMLTextAreaElement).value).toBe('');
+    });
+  });
+
+  describe('the default repository', () => {
+    it('is sent as typed and shows what the server settled on', async () => {
+      await show();
+      button('+ New')?.click();
+      await settle(fixture);
+      typeInto(root, '#story-default-repo', 'app');
+      await settle(fixture);
+      root.querySelectorAll<HTMLButtonElement>('.default-repo-row button')[0].click();
+      await settle(fixture);
+
+      const request = http.expectOne('/api/rooms/ABC234/github-repository');
+      expect(request.request.method).toBe('PUT');
+      expect(request.request.body).toEqual({ repository: 'app' });
+      request.flush({ repository: 'acme/app' });
+      refreshFromLive();
+      await settle(fixture);
+
+      expect((root.querySelector('#story-default-repo') as HTMLInputElement).value).toBe(
+        'acme/app',
+      );
+      expect(root.querySelector('#story-default-repo-hint')?.textContent).toContain('acme/app#123');
+    });
+
+    it('is cleared with an empty value, and a refusal is shown beside the field', async () => {
+      await show({ room: { ...ada.room, defaultGitHubRepository: 'acme/app' } });
+      button('+ New')?.click();
+      await settle(fixture);
+      root.querySelectorAll<HTMLButtonElement>('.default-repo-row button')[1].click();
+      await settle(fixture);
+      const cleared = http.expectOne('/api/rooms/ABC234/github-repository');
+      expect(cleared.request.body).toEqual({ repository: null });
+      cleared.flush({ repository: null });
+      refreshFromLive();
+      await settle(fixture);
+      expect(root.querySelectorAll('.default-repo-row button')).toHaveLength(1);
+
+      typeInto(root, '#story-default-repo', 'other-org/app');
+      await settle(fixture);
+      root.querySelectorAll<HTMLButtonElement>('.default-repo-row button')[0].click();
+      await settle(fixture);
+      http
+        .expectOne('/api/rooms/ABC234/github-repository')
+        .flush(
+          { errors: { Repository: ['Only issues in acme can be added.'] }, title: 'Validation' },
+          { status: 400, statusText: 'Bad Request' },
+        );
+      await settle(fixture);
+
+      expect(root.querySelector('.default-repo [role="alert"]')?.textContent).toContain(
+        'Only issues in acme can be added.',
+      );
+    });
+  });
+
   it('keeps the dialog open with the reason when GitHub says no', async () => {
     await show();
     button('+ New')?.click();

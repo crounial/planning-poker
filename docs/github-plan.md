@@ -1,7 +1,7 @@
 # GitHub sign-in and GitHub-issue stories: plan
 
-Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, G2 with G3 (pushed together), G4 and G5 are built
-and pushed (see "G1 status", "G2/G3 status", "G4 status" and "G5 status" under section 11); G6 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
+Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, G2 with G3 (pushed together), G4, G5 and G6 are built
+and pushed (see "G1 status", "G2/G3 status", "G4 status", "G5 status" and "G6 status" under section 11); G7 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
 same day after crowndog's review of `fc7163c`** (see the next section).
 
 The request, verbatim from crowndog:
@@ -1118,7 +1118,7 @@ with these differences:
   two-minute command timeout, and the hub tests wait up to 45 seconds for a message (a passing run never waits
   that long). Earlier full runs had timeouts under load that passed when run alone.
 - *Deferred as planned:* images stay "open on GitHub" placeholders (G8 is the optional proxy), export and history
-  columns are G6.
+  columns are G6 (done there).
 
 **G6. Bulk paste and shorthand**
 - Scope: multi-link parsing (newline, commas, markdown links), preview counts, `links[]` endpoint with per-link
@@ -1126,6 +1126,40 @@ with these differences:
   and `#123` shorthand, export columns.
 - Tests: xUnit (50-link cap, partial failure, order, duplicates within and against the room, rate limit
   mid-batch); Vitest (parser, preview, results UI); Playwright (30-link paste with failures, retry).
+
+**G6 status (done, pushed as two fast-forward commits: server and xUnit, then UI, e2e and docs).** Built as scoped,
+with these differences:
+- *Migration* `AddRoomDefaultGitHubRepository`: one nullable column on `Rooms` (140 characters).
+- *One route, not two:* `POST /api/rooms/{code}/stories/github` takes `{ link }` (as in G4) or `{ links }` (1 to 50;
+  both together, none, or more than 50 is a `400`). With `links` it answers `200` `{ results[], added, change }`
+  and each link has a status (`added`, `duplicate`, `invalid`, `notFound`, `gone`, `rateLimited`, `error`) with a
+  message, plus the story's id, key and title when it was added. The hub sends `storiesChanged` after **each**
+  added story, so the board fills while the request is still running (the dialog shows progress from that).
+- *Serial and in order:* each link goes through the same `AddAsync` as a single add, so duplicates (in the room, and
+  repeated inside the paste), the story limit and the checks are the same. A link that failed with not found,
+  gone or unavailable is remembered for the rest of the paste, so a repeat is not fetched twice.
+- *Stop rules:* GitHub's own rate limit, the per-user fetch limit, two unavailable answers in a row, or a room-level
+  refusal (story limit, closed, not the facilitator, not configured) stops the run; the remaining links are
+  reported as "Not tried" (never added), so they can be retried. Invalid links are always reported and never stop
+  the run.
+- *Retry failed* resends only the failed and not-tried links. **Deviation:** retried stories join the end of the
+  list, because the pasted order holds inside one request.
+- *Per-user fetch limit raised from 30 to 60 per minute* (`GitHubFetchesPerUserPerMinute`) so that a 50-link paste
+  fits inside one minute. **Deviation** from the 30 of G4.
+- *Default repository:* `PUT /api/rooms/{code}/github-repository` (facilitator; empty clears it; the owner must be
+  `GitHub:Organization`), stored on the room, part of the room info, and pushed to the room as
+  `gitHubRepositoryChanged`. With one set `#123` works alone and inside a paste. Without one the message says how to
+  write the link or set a default.
+- *Dialog:* the textarea takes a paste; with several links Enter adds a line and **Ctrl/Cmd+Enter** adds them
+  (**deviation:** the plan only said Enter); a live count and preview list (not recognised and repeated links are
+  marked) before sending; per-link results with "Retry failed" and "Done"; a default-repository row. Both scrolling
+  lists are keyboard-focusable (axe flagged the preview, `scrollable-region-focusable`, and it was fixed).
+- *History and export:* `externalKey` and `externalUrl` on the history stories and the JSON export. **Deviation:** the
+  two CSV columns, `StoryKey` and `StoryUrl`, sit right after `StoryTitle` rather than at the end. The history list
+  shows the key as a chip linking to GitHub.
+- *Gates:* see the final report of the chunk; Playwright adds `github-bulk.e2e.ts` (a 30-link paste with failures and a
+  retry and order check, shorthand with history and export, the 51-link refusal, a mid-paste limit, axe in both
+  themes, and a phone) and screenshots `docs/screenshots/github-g6-{light,dark}-*.png`.
 
 **G7. Security pass, docs, deployment notes**
 - Scope: walk section 9 against the code; fix findings; README (GitHub App registration steps for dev and prod,

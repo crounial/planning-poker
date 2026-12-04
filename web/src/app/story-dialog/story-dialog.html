@@ -7,105 +7,225 @@
   @if (open()) {
     <form class="story-form" (submit)="submit(); $event.preventDefault()">
       <h2 id="story-dialog-heading">{{ story() ? 'Edit story' : 'New story' }}</h2>
-      @if (!story()) {
-        <div class="dialog-tabs" role="tablist" aria-label="Where the story comes from">
-          @for (entry of modes; track entry.id) {
-            <button
-              type="button"
-              role="tab"
-              class="dialog-tab"
-              [id]="'story-mode-' + entry.id"
-              aria-controls="story-mode-panel"
-              [attr.aria-selected]="mode() === entry.id"
-              [attr.tabindex]="mode() === entry.id ? 0 : -1"
-              (click)="setMode(entry.id)"
-              (keydown)="modeKey($event)"
-            >
-              {{ entry.label }}
+      @if (bulk(); as view) {
+        <section class="bulk-results" aria-label="Results of adding the links">
+          <p class="bulk-summary" role="status" aria-live="polite">{{ summary() }}</p>
+          @if (view.phase === 'running') {
+            <progress class="bulk-progress" [max]="view.total" [value]="view.added">
+              {{ summary() }}
+            </progress>
+            <p class="hint">
+              The stories appear in the list as they are added. You can close this.
+            </p>
+          } @else {
+            <ul class="bulk-list" tabindex="0">
+              @for (result of view.results; track $index) {
+                <li [attr.data-status]="result.status" class="bulk-item">
+                  <span class="bulk-status">{{ statusLabel(result) }}</span>
+                  <span class="bulk-text">{{ resultText(result) }}</span>
+                  @if (result.status !== 'Added' && result.message) {
+                    <span class="bulk-why">{{ result.message }}</span>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </section>
+        <div class="actions">
+          @if (view.phase === 'done' && failed().length > 0) {
+            <button type="button" class="bulk-retry" [disabled]="busy()" (click)="retry()">
+              Retry failed ({{ failed().length }})
             </button>
           }
+          <button type="button" class="secondary" (click)="close()">
+            {{ view.phase === 'running' ? 'Close' : 'Done' }}
+          </button>
         </div>
-      }
-      <div
-        id="story-mode-panel"
-        [attr.role]="story() ? null : 'tabpanel'"
-        [attr.aria-labelledby]="story() ? null : 'story-mode-' + mode()"
-        class="story-mode-panel"
-      >
-        @if (!story() && mode() === 'github') {
-          <label for="story-link">Issue or pull request link</label>
-          <textarea
-            id="story-link"
-            class="story-link-input"
-            rows="2"
-            maxlength="2048"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-            placeholder="https://github.com/owner/repo/issues/123"
-            aria-describedby="story-link-hint"
-            [attr.aria-invalid]="invalid() ? 'true' : null"
-            [ngModel]="link()"
-            (ngModelChange)="link.set($event)"
-            (keydown.enter)="linkKey($event)"
-            [ngModelOptions]="{ standalone: true }"
-            [readonly]="busy()"
-          ></textarea>
-          <p id="story-link-hint" class="hint">
-            Paste a link to an issue or pull request, or write it as owner/repo#123. The title and
-            description come from GitHub.
-          </p>
-        } @else {
-          <label for="story-title">Title</label>
-          <input
-            id="story-title"
-            type="text"
-            maxlength="200"
-            autocomplete="off"
-            [attr.aria-invalid]="invalid() ? 'true' : null"
-            [attr.aria-describedby]="invalid() ? 'story-dialog-error' : null"
-            [ngModel]="title()"
-            (ngModelChange)="title.set($event)"
-            [ngModelOptions]="{ standalone: true }"
-            [readonly]="busy()"
-          />
-          <label for="story-description">Description (optional)</label>
-          <textarea
-            id="story-description"
-            rows="4"
-            maxlength="4000"
-            [ngModel]="description()"
-            (ngModelChange)="description.set($event)"
-            [ngModelOptions]="{ standalone: true }"
-            [readonly]="busy()"
-          ></textarea>
+      } @else {
+        @if (!story()) {
+          <div class="dialog-tabs" role="tablist" aria-label="Where the story comes from">
+            @for (entry of modes; track entry.id) {
+              <button
+                type="button"
+                role="tab"
+                class="dialog-tab"
+                [id]="'story-mode-' + entry.id"
+                aria-controls="story-mode-panel"
+                [attr.aria-selected]="mode() === entry.id"
+                [attr.tabindex]="mode() === entry.id ? 0 : -1"
+                (click)="setMode(entry.id)"
+                (keydown)="modeKey($event)"
+              >
+                {{ entry.label }}
+              </button>
+            }
+          </div>
         }
-      </div>
-      @if (invalid() || problems().length > 0) {
-        <div class="error" role="alert" id="story-dialog-error">
-          @if (invalid(); as message) {
-            <p>{{ message }}</p>
-          }
-          @for (message of problems(); track message) {
-            <p>{{ message }}</p>
-          }
-          @if (duplicate(); as existing) {
-            <button
-              type="button"
-              class="secondary story-show-duplicate"
-              (click)="showDuplicate.emit(existing.storyId)"
-            >
-              Show story {{ existing.position }}
-            </button>
+        <div
+          id="story-mode-panel"
+          [attr.role]="story() ? null : 'tabpanel'"
+          [attr.aria-labelledby]="story() ? null : 'story-mode-' + mode()"
+          class="story-mode-panel"
+        >
+          @if (!story() && mode() === 'github') {
+            <label for="story-link">Issue or pull request links</label>
+            <textarea
+              id="story-link"
+              class="story-link-input"
+              rows="3"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              placeholder="https://github.com/owner/repo/issues/123"
+              aria-describedby="story-link-hint story-paste-summary"
+              [attr.aria-invalid]="invalid() ? 'true' : null"
+              [ngModel]="link()"
+              (ngModelChange)="link.set($event)"
+              (keydown.enter)="linkKey($event)"
+              (keydown.control.enter)="linkKey($event)"
+              (keydown.meta.enter)="linkKey($event)"
+              [ngModelOptions]="{ standalone: true }"
+              [readonly]="busy()"
+            ></textarea>
+            <p id="story-link-hint" class="hint">
+              Paste a link to an issue or pull request, or write it as owner/repo#123. To add
+              several at once, paste up to {{ maxLinks }}, one per line (Ctrl+Enter adds them); they
+              become stories in that order. The title and description come from GitHub.
+            </p>
+            <p id="story-paste-summary" class="paste-summary" aria-live="polite">
+              @if (many()) {
+                {{ pasteText() }}
+              }
+            </p>
+            @if (many()) {
+              <ul class="paste-preview" tabindex="0" aria-label="What was found in the paste">
+                @for (item of pasted().items; track $index) {
+                  <li [class.paste-bad]="!item.check.ok" [class.paste-repeat]="item.repeat">
+                    @if (item.check.ok) {
+                      <span class="paste-mark" aria-hidden="true">{{
+                        item.repeat ? '=' : '✓'
+                      }}</span>
+                      <span class="paste-text">
+                        {{ item.check.owner }}/{{ item.check.repo }}#{{ item.check.number }}
+                      </span>
+                      @if (item.repeat) {
+                        <span class="paste-why">repeated, left out</span>
+                      }
+                    } @else {
+                      <span class="paste-mark" aria-hidden="true">✕</span>
+                      <span class="paste-text">{{ item.text }}</span>
+                      <span class="paste-why">not recognised</span>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+            @if (tooMany()) {
+              <p class="field-error" role="alert">
+                That is {{ pasted().toAdd.length }} links. Add at most {{ maxLinks }} at a time.
+              </p>
+            }
+            <div class="default-repo">
+              <label for="story-default-repo">Default repository for #123</label>
+              <div class="default-repo-row">
+                <input
+                  id="story-default-repo"
+                  type="text"
+                  maxlength="140"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  placeholder="owner/repo"
+                  aria-describedby="story-default-repo-hint"
+                  [attr.aria-invalid]="repositoryProblem() ? 'true' : null"
+                  [ngModel]="repository()"
+                  (ngModelChange)="repository.set($event)"
+                  (keydown.enter)="$event.preventDefault(); setRepository()"
+                  [ngModelOptions]="{ standalone: true }"
+                  [readonly]="busy()"
+                />
+                <button
+                  type="button"
+                  class="secondary"
+                  [disabled]="busy() || repository().trim() === (defaultRepository() ?? '')"
+                  (click)="setRepository()"
+                >
+                  Set
+                </button>
+                @if (defaultRepository()) {
+                  <button
+                    type="button"
+                    class="secondary"
+                    [disabled]="busy()"
+                    (click)="clearRepository()"
+                  >
+                    Clear
+                  </button>
+                }
+              </div>
+              <p id="story-default-repo-hint" class="hint">
+                @if (defaultRepository(); as repo) {
+                  #123 means {{ repo }}#123 in this room.
+                } @else {
+                  Optional. With one set, you can write just #123.
+                }
+              </p>
+              @if (repositoryProblem(); as message) {
+                <p class="field-error" role="alert">{{ message }}</p>
+              }
+            </div>
+          } @else {
+            <label for="story-title">Title</label>
+            <input
+              id="story-title"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              [attr.aria-invalid]="invalid() ? 'true' : null"
+              [attr.aria-describedby]="invalid() ? 'story-dialog-error' : null"
+              [ngModel]="title()"
+              (ngModelChange)="title.set($event)"
+              [ngModelOptions]="{ standalone: true }"
+              [readonly]="busy()"
+            />
+            <label for="story-description">Description (optional)</label>
+            <textarea
+              id="story-description"
+              rows="4"
+              maxlength="4000"
+              [ngModel]="description()"
+              (ngModelChange)="description.set($event)"
+              [ngModelOptions]="{ standalone: true }"
+              [readonly]="busy()"
+            ></textarea>
           }
         </div>
+        @if (invalid() || problems().length > 0) {
+          <div class="error" role="alert" id="story-dialog-error">
+            @if (invalid(); as message) {
+              <p>{{ message }}</p>
+            }
+            @for (message of problems(); track message) {
+              <p>{{ message }}</p>
+            }
+            @if (duplicate(); as existing) {
+              <button
+                type="button"
+                class="secondary story-show-duplicate"
+                (click)="showDuplicate.emit(existing.storyId)"
+              >
+                Show story {{ existing.position }}
+              </button>
+            }
+          </div>
+        }
+        <div class="actions">
+          <button type="submit" [disabled]="busy() || tooMany()">
+            {{ submitLabel() }}
+          </button>
+          <button type="button" class="secondary" (click)="close()">Cancel</button>
+        </div>
       }
-      <div class="actions">
-        <button type="submit" [disabled]="busy()">
-          {{ story() ? 'Save story' : 'Add story' }}
-        </button>
-        <button type="button" class="secondary" (click)="close()">Cancel</button>
-      </div>
     </form>
   }
 </dialog>

@@ -2,6 +2,7 @@ import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { HUB_CONNECTION_FACTORY, HubConnectionLike } from './room-hub';
 import {
   DeckChangedEvent,
+  GitHubRepositoryChangedEvent,
   FacilitatorActivity,
   FacilitatorChangedEvent,
   ParticipantInfo,
@@ -50,7 +51,7 @@ function byJoinOrder(a: ParticipantInfo, b: ParticipantInfo): number {
  * The page starts it with the snapshot it already loaded over REST, so there is something to show at once.
  * The server then pushes a fresh `snapshot` for this participant as soon as the connection opens (and again
  * after every automatic reconnect), and small `participantJoined` / `presenceChanged` / `voteCast` / `revealed`
- * / `roundReset` / `deckChanged` / `storiesChanged` / `timerChanged` / `timerExpired` / `roomClosed` events after that. `voteCast` carries who voted, never the card.
+ * / `roundReset` / `deckChanged` / `gitHubRepositoryChanged` / `storiesChanged` / `timerChanged` / `timerExpired` / `roomClosed` events after that. `voteCast` carries who voted, never the card.
  */
 @Injectable()
 export class RoomLive implements OnDestroy {
@@ -318,6 +319,21 @@ export class RoomLive implements OnDestroy {
     this.note.set('The room was closed');
   }
 
+  /** Applies a new default repository from the hub or from the change call's own response. */
+  applyGitHubRepositoryChanged(change: GitHubRepositoryChangedEvent): void {
+    const snapshot = this.state();
+    if (
+      snapshot === null ||
+      (snapshot.room.defaultGitHubRepository ?? null) === change.repository
+    ) {
+      return;
+    }
+    this.state.set({
+      ...snapshot,
+      room: { ...snapshot.room, defaultGitHubRepository: change.repository },
+    });
+  }
+
   /** Applies a deck change from the hub or from the change-deck call's own response. */
   applyDeckChanged(change: DeckChangedEvent): void {
     const snapshot = this.state();
@@ -395,6 +411,11 @@ export class RoomLive implements OnDestroy {
     connection.on('deckChanged', (...args) => {
       if (current()) {
         this.applyDeckChanged(args[0] as DeckChangedEvent);
+      }
+    });
+    connection.on('gitHubRepositoryChanged', (...args) => {
+      if (current() && typeof args[0] === 'object' && args[0] !== null) {
+        this.applyGitHubRepositoryChanged(args[0] as GitHubRepositoryChangedEvent);
       }
     });
     connection.on('storiesChanged', (...args) => {

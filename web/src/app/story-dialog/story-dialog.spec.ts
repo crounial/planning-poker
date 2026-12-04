@@ -2,7 +2,7 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MANUAL_STORY, settle, typeInto } from '../../testing/test-helpers';
 import { StoryDraftRequest, StoryInfo } from '../rooms/models';
-import { DuplicateStory, StoryDialog, titleProblem, trimmedOrNull } from './story-dialog';
+import { BulkView, DuplicateStory, StoryDialog, titleProblem, trimmedOrNull } from './story-dialog';
 
 const existing: StoryInfo = {
   id: 's-1',
@@ -26,7 +26,13 @@ const existing: StoryInfo = {
     [problems]="problems()"
     [duplicate]="duplicate()"
     (saved)="drafts.push($event)"
+    [defaultRepository]="defaultRepository()"
+    [repositoryProblem]="repositoryProblem()"
+    [bulk]="bulk()"
     (linkAdded)="links.push($event)"
+    (linksAdded)="bulkLinks.push($event)"
+    (retryFailed)="retried.push($event)"
+    (repositoryChanged)="repositories.push($event)"
     (showDuplicate)="shown.push($event)"
   />`,
 })
@@ -36,6 +42,12 @@ class Host {
   readonly busy = signal(false);
   readonly problems = signal<string[]>([]);
   readonly duplicate = signal<DuplicateStory | null>(null);
+  readonly defaultRepository = signal<string | null>(null);
+  readonly repositoryProblem = signal<string | null>(null);
+  readonly bulk = signal<BulkView | null>(null);
+  readonly bulkLinks: string[][] = [];
+  readonly retried: string[][] = [];
+  readonly repositories: string[] = [];
   readonly drafts: StoryDraftRequest[] = [];
   readonly links: string[] = [];
   readonly shown: string[] = [];
@@ -201,10 +213,224 @@ describe('StoryDialog', () => {
 
   it('closes from Cancel', async () => {
     const { fixture, root, host } = await show();
-    (root.querySelector('button.secondary') as HTMLButtonElement).click();
+    (root.querySelector('.actions button.secondary') as HTMLButtonElement).click();
     await settle(fixture);
     expect(host.open()).toBe(false);
     expect(root.querySelector('form')).toBeNull();
+  });
+
+  describe('several links at once', () => {
+    const five = ['acme/app#1', 'acme/app#2', 'acme/app#3', 'acme/app#4', 'acme/app#5'].join('\n');
+
+    async function paste(text: string) {
+      const shown = await show();
+      typeInto(shown.root, '#story-link', text);
+      await settle(shown.fixture);
+      return shown;
+    }
+
+    const submit = (root: HTMLElement) =>
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+
+    it('previews what was found before anything is sent', async () => {
+      const { root } = await paste(`${five}\nacme/app#2\nhello`);
+
+      expect(root.querySelector('.paste-summary')?.textContent?.trim()).toBe(
+        '7 links found, 1 not recognised, 1 repeated',
+      );
+      const rows = Array.from(root.querySelectorAll('.paste-preview li'));
+      expect(rows).toHaveLength(7);
+      expect(rows[5].textContent).toContain('repeated, left out');
+      expect(rows[6].textContent).toContain('not recognised');
+      expect(root.querySelector('button[type="submit"]')?.textContent?.trim()).toBe(
+        'Add 5 stories',
+      );
+    });
+
+    it('sends the links once, in pasted order, without the repeats and the unrecognised ones', async () => {
+      const { fixture, root, host } = await paste(
+        `acme/app#3\nnope\nacme/app#1\nacme/app#3\nacme/app#2`,
+      );
+      submit(root);
+      await settle(fixture);
+
+      expect(host.bulkLinks).toEqual([['acme/app#3', 'acme/app#1', 'acme/app#2']]);
+      expect(host.links).toEqual([]);
+    });
+
+    it('lets Enter start a new line once several are pasted, and Ctrl+Enter adds them', async () => {
+      const { fixture, root, host } = await paste(five);
+      const field = root.querySelector('#story-link')!;
+
+      const plain = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+      field.dispatchEvent(plain);
+      await settle(fixture);
+      expect(plain.defaultPrevented).toBe(false);
+      expect(host.bulkLinks).toEqual([]);
+
+      const control = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        cancelable: true,
+      });
+      field.dispatchEvent(control);
+      await settle(fixture);
+      expect(control.defaultPrevented).toBe(true);
+      expect(host.bulkLinks).toHaveLength(1);
+    });
+
+    it('treats one link as before: Enter adds it and nothing is previewed', async () => {
+      const { fixture, root, host } = await paste('acme/app#9');
+      expect(root.querySelector('.paste-preview')).toBeNull();
+      root
+        .querySelector('#story-link')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+      await settle(fixture);
+
+      expect(host.links).toEqual(['acme/app#9']);
+      expect(host.bulkLinks).toEqual([]);
+    });
+
+    it('refuses more than 50 at once and says how many it found', async () => {
+      const many = Array.from({ length: 51 }, (_, i) => `acme/app#${i + 1}`).join('\n');
+      const { fixture, root, host } = await paste(many);
+
+      expect(root.querySelector('.field-error')?.textContent).toContain('51 links');
+      expect((root.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+      submit(root);
+      await settle(fixture);
+      expect(host.bulkLinks).toEqual([]);
+    });
+
+    it('says so when nothing pasted looks like a link', async () => {
+      const { fixture, root, host } = await paste('hello\nthere');
+      submit(root);
+      await settle(fixture);
+
+      expect(root.querySelector('#story-dialog-error')?.textContent).toContain('None of those');
+      expect(host.bulkLinks).toEqual([]);
+    });
+
+    it('shows progress while the server adds them', async () => {
+      const { fixture, root, host } = await show();
+      host.bulk.set({ phase: 'running', total: 12, added: 5, results: [] });
+      await settle(fixture);
+
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Adding… 5 of 12 so far');
+      const progress = root.querySelector('progress')!;
+      expect(progress.max).toBe(12);
+      expect(progress.value).toBe(5);
+      expect(root.querySelector('#story-link')).toBeNull();
+    });
+
+    it('lists a result per link and offers to retry only the ones that may work later', async () => {
+      const { fixture, root, host } = await show();
+      host.bulk.set({
+        phase: 'done',
+        total: 6,
+        added: 2,
+        results: [
+          { input: 'acme/app#1', status: 'Added', key: 'acme/app#1', title: 'One' },
+          { input: 'acme/app#2', status: 'Duplicate', message: 'Already in this room as story 2.' },
+          {
+            input: 'acme/hidden#3',
+            status: 'NotFound',
+            message: 'Not found, or the app is not installed on acme/hidden.',
+          },
+          { input: 'nope', status: 'Invalid', message: 'That is not a link' },
+          { input: 'acme/app#5', status: 'RateLimited', message: 'Not tried yet: slow down' },
+          { input: 'acme/app#6', status: 'Added', key: 'acme/app#6', title: 'Six' },
+        ],
+      });
+      await settle(fixture);
+
+      const items = Array.from(root.querySelectorAll('.bulk-item'));
+      expect(items.map((item) => item.getAttribute('data-status'))).toEqual([
+        'Added',
+        'Duplicate',
+        'NotFound',
+        'Invalid',
+        'RateLimited',
+        'Added',
+      ]);
+      expect(items[0].textContent).toContain('acme/app#1 One');
+      expect(items[1].textContent).toContain('Already in this room as story 2.');
+      expect(root.querySelector('.bulk-summary')?.textContent).toContain('Added 2 of 6');
+
+      const retry = root.querySelector<HTMLButtonElement>('.bulk-retry')!;
+      expect(retry.textContent).toContain('Retry failed (2)');
+      retry.click();
+      await settle(fixture);
+      expect(host.retried).toEqual([['acme/hidden#3', 'acme/app#5']]);
+      expect(root.querySelector('.actions button.secondary')?.textContent?.trim()).toBe('Done');
+    });
+
+    it('has no retry when everything was added', async () => {
+      const { fixture, root, host } = await show();
+      host.bulk.set({
+        phase: 'done',
+        total: 1,
+        added: 1,
+        results: [{ input: 'acme/app#1', status: 'Added', key: 'acme/app#1', title: 'One' }],
+      });
+      await settle(fixture);
+
+      expect(root.querySelector('.bulk-retry')).toBeNull();
+    });
+  });
+
+  describe('default repository', () => {
+    it('shows what the room has and lets the facilitator set or clear it', async () => {
+      const { fixture, root, host } = await show();
+      host.defaultRepository.set('acme/app');
+      await settle(fixture);
+      const input = root.querySelector<HTMLInputElement>('#story-default-repo')!;
+      expect(input.value).toBe('acme/app');
+      expect(root.querySelector('#story-default-repo-hint')?.textContent).toContain(
+        '#123 means acme/app#123',
+      );
+
+      typeInto(root, '#story-default-repo', 'other');
+      await settle(fixture);
+      root.querySelectorAll<HTMLButtonElement>('.default-repo-row button')[0].click();
+      await settle(fixture);
+      expect(host.repositories).toEqual(['other']);
+
+      root.querySelectorAll<HTMLButtonElement>('.default-repo-row button')[1].click();
+      await settle(fixture);
+      expect(host.repositories).toEqual(['other', '']);
+    });
+
+    it('lets a bare number through once the room has one, and not before', async () => {
+      const { fixture, root, host } = await show();
+      typeInto(root, '#story-link', '#12');
+      await settle(fixture);
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(fixture);
+      expect(host.links).toEqual([]);
+      expect(root.querySelector('#story-dialog-error')?.textContent).toContain(
+        'Name the repository',
+      );
+
+      host.defaultRepository.set('acme/app');
+      await settle(fixture);
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(fixture);
+      expect(host.links).toEqual(['#12']);
+    });
+
+    it('shows why a repository was refused', async () => {
+      const { fixture, root, host } = await show();
+      host.repositoryProblem.set('Only issues in acme can be added.');
+      await settle(fixture);
+
+      expect(root.querySelector('.default-repo [role="alert"]')?.textContent).toContain(
+        'Only issues in acme',
+      );
+      expect(root.querySelector('#story-default-repo')?.getAttribute('aria-invalid')).toBe('true');
+    });
   });
 });
 

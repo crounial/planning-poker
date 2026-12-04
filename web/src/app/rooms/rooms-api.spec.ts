@@ -292,6 +292,41 @@ describe('RoomsApi', () => {
     expect((await done).currentStoryId).toBe('s-1');
   });
 
+  it('adds many links in one call and passes the per-link results through', async () => {
+    const done = firstValueFrom(api.addGitHubStories('ABC234', ['acme/app#1', 'acme/app#2']));
+
+    const request = http.expectOne('/api/rooms/ABC234/stories/github');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ links: ['acme/app#1', 'acme/app#2'] });
+    request.flush({
+      results: [
+        { input: 'acme/app#1', status: 'Added', storyId: 's-9', key: 'acme/app#1', title: 'One' },
+        { input: 'acme/app#2', status: 'NotFound', message: 'Not found' },
+      ],
+      added: 1,
+      change: null,
+    });
+
+    const response = await done;
+    expect(response.added).toBe(1);
+    expect(response.results.map((result) => result.status)).toEqual(['Added', 'NotFound']);
+  });
+
+  it('sets and clears the default repository with PUT /api/rooms/{code}/github-repository', async () => {
+    const set = firstValueFrom(api.changeGitHubRepository('ABC234', 'acme/app'));
+    const first = http.expectOne('/api/rooms/ABC234/github-repository');
+    expect(first.request.method).toBe('PUT');
+    expect(first.request.body).toEqual({ repository: 'acme/app' });
+    first.flush({ repository: 'acme/app' });
+    expect((await set).repository).toBe('acme/app');
+
+    const cleared = firstValueFrom(api.changeGitHubRepository('ABC234', null));
+    const second = http.expectOne('/api/rooms/ABC234/github-repository');
+    expect(second.request.body).toEqual({ repository: null });
+    second.flush({ repository: null });
+    expect((await cleared).repository).toBeNull();
+  });
+
   it('refreshes a story with POST /api/rooms/{code}/stories/{id}/refresh', async () => {
     const done = firstValueFrom(api.refreshStory('ABC234', 's-2'));
 

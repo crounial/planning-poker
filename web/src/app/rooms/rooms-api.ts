@@ -3,7 +3,10 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, map, throwError } from 'rxjs';
 import { ApiError, toApiError } from './api-error';
 import {
+  AddGitHubStoriesRequest,
   AddGitHubStoryRequest,
+  BulkAddResponse,
+  GitHubRepositoryChangedEvent,
   ChangeDeckRequest,
   CreateRoomRequest,
   DeckChangedEvent,
@@ -106,6 +109,30 @@ export class RoomsApi {
     const body: AddGitHubStoryRequest = { link };
     return this.http
       .post<StoriesChangedEvent>(`/api/rooms/${encodeURIComponent(code)}/stories/github`, body)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /**
+   * Adds up to 50 GitHub links, one at a time in the order given. The room's list fills as each lands (the hub tells
+   * everyone); the answer has one result per link, so a partial success is normal.
+   */
+  addGitHubStories(code: string, links: string[]): Observable<BulkAddResponse> {
+    const body: AddGitHubStoriesRequest = { links };
+    return this.http
+      .post<BulkAddResponse>(`/api/rooms/${encodeURIComponent(code)}/stories/github`, body)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  /** Sets (or, with an empty text, clears) the repository that `#123` means in this room. Facilitator only. */
+  changeGitHubRepository(
+    code: string,
+    repository: string | null,
+  ): Observable<GitHubRepositoryChangedEvent> {
+    return this.http
+      .put<GitHubRepositoryChangedEvent>(
+        `/api/rooms/${encodeURIComponent(code)}/github-repository`,
+        { repository },
+      )
       .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
   }
 

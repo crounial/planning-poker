@@ -669,7 +669,7 @@ The Content-Security-Policy allows images from `https://avatars.githubuserconten
 nothing else new. The access-denied page is served by the API with status **403** (the Angular route of the same
 name is what `ng serve` shows).
 
-## GitHub issue stories (chunks G4 and G5)
+## GitHub issue stories (chunks G4 to G6)
 
 "+ New" has two tabs. **GitHub issue** (the default) takes one pasted link and builds the story from the issue;
 **Text only** is the typed-in story from before. Only the facilitator sees "+ New".
@@ -702,6 +702,30 @@ found, or the app is not installed on {repo}..."), `409 story-duplicate` / `stor
 github-rate-limited` and `429 github-fetch-limit` (both with `Retry-After`), `502 github-unavailable`, `503
 github-not-configured`.
 
+**Pasting many links, and the room's default repository (chunk G6).** The same box takes up to **50** links at once,
+separated by new lines, spaces or commas (a markdown link such as `[title](url)` counts as its link). The dialog
+shows a count ("9 links found, 1 not recognised, 1 repeated") and a short list before anything is sent. With
+several links, Enter adds a new line and **Ctrl+Enter** (Cmd+Enter on a Mac) adds them. The server adds them
+**one at a time, in the pasted order**, so the stories appear in the list as they are added, and every link gets
+its own result: added, already in the room, not recognised, not found, deleted, limit reached or error. **Retry
+failed** sends only the links that failed (a link that was already added is never added twice; retried stories
+join the end of the list). A link repeated in the paste is added once. If GitHub's limit (or the per-user limit) is
+reached mid-paste, or GitHub cannot be reached twice in a row, or the room's story limit is hit, the run stops and
+the rest say "Not tried", so they can be tried again later.
+
+- **Default repository:** the facilitator can set `owner/repo` for the room (stored on the room, shown to everyone
+  in the room, and in the dialog). With one set, `#123` (alone or inside a paste) means that
+  repository's issue; without one, `#123` is refused with a message that says how to fix it. Only repositories of
+  `GitHub:Organization` are accepted, and clearing the field removes the default.
+- **History and export:** each GitHub story now carries `externalKey` (`owner/repo#123`) and `externalUrl` in the
+  history and the JSON export, and the CSV has two extra columns, `StoryKey` and `StoryUrl`, right after
+  `StoryTitle` (a spreadsheet that reads columns by position needs updating). Typed-in stories leave them empty.
+
+| Endpoint (facilitator only)                                         | Meaning                                                                                        |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `POST /api/rooms/{code}/stories/github` `{ "links": ["...", ...] }` | Adds 1 to 50 links, in order. `200` with `{ results[], added, change }`; `400` for none, over 50, or both `link` and `links`. |
+| `PUT /api/rooms/{code}/github-repository` `{ "repository": "o/r" }` | Sets the room's default repository (an empty value clears it) and tells the room (`gitHubRepositoryChanged`). |
+
 **The description on the board (chunk G5).** The current GitHub story shows its description under the linked title,
 for everybody in the room (voters and observers too): a bordered panel that scrolls (about 40% of the screen height),
 can be focused with Tab and scrolled with the keyboard, and has a **Collapse / Expand** button. It starts collapsed
@@ -724,7 +748,7 @@ person's own permissions. Any signed-in member can therefore put the title (and,
 issue in **any repository the app is installed on** in front of a room, even a private repository they cannot open
 themselves. Install the app only on the repositories whose issues the team is happy to share in a room (the
 installation's "Only select repositories" setting), and give the app only the **Issues: read-only** and **Pull
-requests: read-only** permissions. `Security:RateLimits:GitHubFetchesPerUserPerMinute` (default 30) limits how
+requests: read-only** permissions. `Security:RateLimits:GitHubFetchesPerUserPerMinute` (default 60, so a 50-link paste fits) limits how
 often one person can make the server call GitHub.
 
 ## The room page
@@ -791,7 +815,7 @@ production ones.
 | `Security:RateLimits:Enabled`               | `true`  | Master switch for all rate limits                                                                        |
 | `Security:RateLimits:RequestsPerMinute`     | `600`   | All `/api` calls per client (health checks are exempt)                                                   |
 | `Security:RateLimits:CreateRoomsPerMinute`  | `20`    | `POST /api/rooms` per client                                                                             |
-| `Security:RateLimits:GitHubFetchesPerUserPerMinute` | `30` | GitHub issue fetches (add and refresh) per signed-in user                                     |
+| `Security:RateLimits:GitHubFetchesPerUserPerMinute` | `60` | GitHub issue fetches (add and refresh) per signed-in user                                     |
 | `Security:RateLimits:PassphraseFailuresPerClient` | `5` | Wrong passphrases per client and room before that client is locked out                                  |
 | `Security:RateLimits:PassphraseFailuresPerRoom`   | `100` | Wrong passphrases per room (all clients) before guessing is paused                                |
 | `Security:RateLimits:PassphraseWindowMinutes`     | `15`  | Lock-out window; a correct passphrase clears that client's count                                  |

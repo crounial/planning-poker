@@ -517,6 +517,21 @@ describe('RoomLive', () => {
       expect(live.announcement()).toBe('The facilitator changed the deck');
     });
 
+    it('keeps the default repository in step with the facilitator, and ignores a repeat', () => {
+      live.start('ABC234', voting);
+      expect(live.snapshot()?.room.defaultGitHubRepository ?? null).toBeNull();
+
+      hubs.last().emit('gitHubRepositoryChanged', { repository: 'acme/app' });
+      const first = live.snapshot();
+      live.applyGitHubRepositoryChanged({ repository: 'acme/app' });
+
+      expect(first?.room.defaultGitHubRepository).toBe('acme/app');
+      expect(live.snapshot()).toBe(first);
+
+      live.applyGitHubRepositoryChanged({ repository: null });
+      expect(live.snapshot()?.room.defaultGitHubRepository).toBeNull();
+    });
+
     it('does nothing with votes or reveals before it is started', () => {
       live.recordMyVote('8');
       live.applyRevealed(result);

@@ -1528,7 +1528,7 @@ button.danger {
 }
 
 .story-link-input {
-  resize: none;
+  resize: vertical;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9rem;
 }
@@ -1975,4 +1975,156 @@ button.danger {
   padding: 0.4rem 0.9rem;
   border-left: 4px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+/* Several links at once and the default repository (chunk G6) */
+.paste-summary {
+  margin: 0.25rem 0 0;
+  min-height: 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.paste-preview {
+  list-style: none;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0;
+  max-height: 9rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.paste-preview li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.paste-preview li:last-child {
+  border-bottom: 0;
+}
+
+.paste-mark {
+  flex: none;
+  width: 1rem;
+  text-align: center;
+  font-weight: 700;
+}
+
+.paste-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.paste-why {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.paste-bad .paste-mark,
+.paste-bad .paste-why {
+  color: var(--danger-text);
+}
+
+.paste-repeat .paste-text {
+  color: var(--muted);
+}
+
+.field-error {
+  margin: 0.25rem 0;
+  color: var(--danger-text);
+  font-size: 0.875rem;
+}
+
+.default-repo {
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.default-repo-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.default-repo-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bulk-results {
+  min-width: 0;
+}
+
+.bulk-summary {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
+
+.bulk-progress {
+  width: 100%;
+}
+
+.bulk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.bulk-item {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  column-gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.bulk-item:last-child {
+  border-bottom: 0;
+}
+
+.bulk-status {
+  font-weight: 600;
+}
+
+.bulk-item[data-status='Added'] .bulk-status {
+  color: var(--text);
+}
+
+.bulk-item:not([data-status='Added']):not([data-status='Duplicate']) .bulk-status {
+  color: var(--danger-text);
+}
+
+.bulk-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.bulk-why {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.history-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.25rem 0;
+  font-size: 0.875rem;
 }

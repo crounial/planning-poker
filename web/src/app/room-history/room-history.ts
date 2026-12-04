@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { ApiError } from '../rooms/api-error';
+import { safeGitHubUrl } from '../rooms/github-link';
 import { RoomSnapshot } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
@@ -26,6 +27,8 @@ function historyKey(snapshot: RoomSnapshot): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RoomHistory {
+  /** Only a github.com address is ever linked. */
+  protected readonly githubUrl = safeGitHubUrl;
   private readonly api = inject(RoomsApi);
   private readonly live = inject(RoomLive);
 

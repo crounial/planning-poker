@@ -61,6 +61,16 @@
               <span class="history-estimate">Estimate: {{ story.finalEstimate }}</span>
             }
           </div>
+          @if (story.externalKey) {
+            <p class="history-source">
+              <span class="chip chip-key">{{ story.externalKey }}</span>
+              @if (githubUrl(story.externalUrl); as url) {
+                <a [href]="url" target="_blank" rel="noopener noreferrer"
+                  >View {{ story.externalKey }} on GitHub</a
+                >
+              }
+            </p>
+          }
           @if (story.description) {
             <p class="story-description">{{ story.description }}</p>
           }

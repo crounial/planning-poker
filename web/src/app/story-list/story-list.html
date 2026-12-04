@@ -293,8 +293,14 @@
       [busy]="busy()"
       [problems]="problem()"
       [duplicate]="duplicate()"
+      [defaultRepository]="defaultRepository()"
+      [repositoryProblem]="repositoryProblem()"
+      [bulk]="bulk()"
       (saved)="saveStory($event)"
       (linkAdded)="saveLink($event)"
+      (linksAdded)="saveLinks($event)"
+      (retryFailed)="retryLinks($event)"
+      (repositoryChanged)="changeRepository($event)"
       (showDuplicate)="showDuplicate($event)"
     />
   }

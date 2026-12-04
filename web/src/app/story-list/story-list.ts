@@ -22,11 +22,17 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Observable, firstValueFrom } from 'rxjs';
 import { ApiError } from '../rooms/api-error';
 import { safeGitHubUrl } from '../rooms/github-link';
-import { RoomSnapshot, StoriesChangedEvent, StoryDraftRequest, StoryInfo } from '../rooms/models';
+import {
+  BulkLinkResult,
+  RoomSnapshot,
+  StoriesChangedEvent,
+  StoryDraftRequest,
+  StoryInfo,
+} from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
 import { STORY_TABS, StoryTab, moveIds } from '../rooms/story-order';
-import { DuplicateStory, StoryDialog } from '../story-dialog/story-dialog';
+import { BulkView, DuplicateStory, StoryDialog, isRetryable } from '../story-dialog/story-dialog';
 
 /** Every row has this height, which is what lets the list scroll virtually. Keep it in step with the CSS. */
 export const STORY_ROW_HEIGHT = 56;
@@ -85,6 +91,30 @@ export class StoryList {
   /** Set when the link just added is already a story of this room. */
   protected readonly duplicate = signal<DuplicateStory | null>(null);
   protected readonly announcement = signal('');
+  /** A bulk add: how many stories the room had when it started, how many links went out, and the results so far. */
+  private readonly bulkStart = signal<{ all: number; total: number } | null>(null);
+  private readonly bulkResults = signal<readonly BulkLinkResult[] | null>(null);
+  protected readonly bulkPhase = signal<'running' | 'done' | null>(null);
+  protected readonly repositoryProblem = signal<string | null>(null);
+  protected readonly defaultRepository = computed(
+    () => this.snapshot().room.defaultGitHubRepository ?? null,
+  );
+  /** What the dialog shows during and after a bulk add, or null when there is none. */
+  protected readonly bulk = computed<BulkView | null>(() => {
+    const phase = this.bulkPhase();
+    const start = this.bulkStart();
+    if (phase === null || start === null) {
+      return null;
+    }
+    const results = this.bulkResults() ?? [];
+    const landed = Math.max(0, this.snapshot().storyCounts.all - start.all);
+    return {
+      phase,
+      total: start.total,
+      added: phase === 'done' ? results.filter((r) => r.status === 'Added').length : landed,
+      results,
+    };
+  });
   /** The order just dragged, shown until the server's answer arrives so the row does not jump back. */
   private readonly pendingOrder = signal<string[] | null>(null);
   /** Which tab `pageItems` belongs to, and which load is the latest (an older answer is dropped). */
@@ -294,6 +324,10 @@ export class StoryList {
     this.editing.set(null);
     this.problem.set([]);
     this.duplicate.set(null);
+    this.repositoryProblem.set(null);
+    if (this.bulkPhase() === 'done') {
+      this.bulkPhase.set(null);
+    }
     this.dialogOpen.set(true);
   }
 
@@ -324,6 +358,80 @@ export class StoryList {
         this.announcement.set('Added a story from GitHub.');
       }
     });
+  }
+
+  /** Several links at once: the server adds them one at a time and each story shows up in the list as it lands. */
+  protected saveLinks(links: string[]): void {
+    this.runBulk(links, null);
+  }
+
+  /** Tries the links that failed (and may work now) again; their new results replace the old ones. */
+  protected retryLinks(inputs: string[]): void {
+    const earlier = this.bulkResults() ?? [];
+    this.runBulk(inputs, earlier);
+  }
+
+  private runBulk(links: string[], earlier: readonly BulkLinkResult[] | null): void {
+    if (this.busy() || this.closed() || links.length === 0) {
+      return;
+    }
+    this.busy.set(true);
+    this.problem.set([]);
+    this.duplicate.set(null);
+    const alreadyAdded = (earlier ?? []).filter((r) => r.status === 'Added').length;
+    this.bulkStart.set({
+      all: this.snapshot().storyCounts.all - alreadyAdded,
+      total: earlier === null ? links.length : earlier.length,
+    });
+    this.bulkPhase.set('running');
+    this.api.addGitHubStories(this.snapshot().room.code, links).subscribe({
+      next: (response) => {
+        if (response.change) {
+          this.live.applyStoriesChanged(response.change);
+        }
+        const merged =
+          earlier === null ? response.results : mergeRetried(earlier, response.results);
+        this.bulkResults.set(merged);
+        this.bulkPhase.set('done');
+        this.busy.set(false);
+        const added = merged.filter((r) => r.status === 'Added').length;
+        this.announcement.set(`Added ${added} of ${merged.length} stories from GitHub.`);
+      },
+      error: (error: unknown) => {
+        this.problem.set(error instanceof ApiError ? error.lines : ['Something went wrong.']);
+        // Keep the earlier results on screen after a failed retry; with none, go back to the form.
+        this.bulkPhase.set(earlier === null ? null : 'done');
+        this.busy.set(false);
+      },
+    });
+  }
+
+  /** The facilitator typed a default repository (or cleared it). */
+  protected changeRepository(text: string): void {
+    if (this.busy() || this.closed()) {
+      return;
+    }
+    this.busy.set(true);
+    this.repositoryProblem.set(null);
+    this.api
+      .changeGitHubRepository(this.snapshot().room.code, text.length === 0 ? null : text)
+      .subscribe({
+        next: (change) => {
+          this.live.applyGitHubRepositoryChanged(change);
+          this.announcement.set(
+            change.repository === null
+              ? 'Cleared the default repository.'
+              : `Default repository is now ${change.repository}.`,
+          );
+          this.busy.set(false);
+        },
+        error: (error: unknown) => {
+          this.repositoryProblem.set(
+            error instanceof ApiError ? error.lines.join(' ') : 'Something went wrong.',
+          );
+          this.busy.set(false);
+        },
+      });
   }
 
   /** "Show story N" on a duplicate: close the dialog and bring that story into the list's toolbar. */
@@ -550,6 +658,15 @@ export class StoryList {
       });
     });
   }
+}
+
+/** Puts the new results of a retry in the places of the links that were tried again. */
+function mergeRetried(
+  earlier: readonly BulkLinkResult[],
+  again: readonly BulkLinkResult[],
+): BulkLinkResult[] {
+  let next = 0;
+  return earlier.map((result) => (isRetryable(result) ? (again[next++] ?? result) : result));
 }
 
 /** The story a "story-duplicate" refusal points at, or null for any other error. */

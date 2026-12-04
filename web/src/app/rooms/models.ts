@@ -45,6 +45,8 @@ export interface RoomInfo {
   closedAt: string | null;
   /** Labels of this room's cards, in display order. */
   cards: string[];
+  /** The `owner/repo` that `#123` means when adding GitHub stories, or null (or missing) when none is set. */
+  defaultGitHubRepository?: string | null;
 }
 
 export interface YouInfo {
@@ -160,9 +162,43 @@ export interface StoryBody {
   truncated: boolean;
 }
 
-/** Body of `POST /api/rooms/{code}/stories/github`. */
+/** Body of `POST /api/rooms/{code}/stories/github` for one link. */
 export interface AddGitHubStoryRequest {
   link: string;
+}
+
+/** Body of the same call for a bulk add: up to 50 links, added one at a time in this order. */
+export interface AddGitHubStoriesRequest {
+  links: string[];
+}
+
+export type BulkLinkStatus =
+  'Added' | 'Duplicate' | 'Invalid' | 'NotFound' | 'Gone' | 'RateLimited' | 'Error';
+
+/** How one link of a bulk add ended. */
+export interface BulkLinkResult {
+  input: string;
+  status: BulkLinkStatus;
+  message?: string | null;
+  /** The new story (Added) or the story it already is (Duplicate). */
+  storyId?: string | null;
+  /** For a duplicate: its place in the room (1 is first). */
+  position?: number | null;
+  /** For Added: `owner/repo#123`. */
+  key?: string | null;
+  title?: string | null;
+  /** For RateLimited: seconds to wait. */
+  retryAfterSeconds?: number | null;
+}
+
+export interface BulkAddResponse {
+  results: BulkLinkResult[];
+  added: number;
+  change: StoriesChangedEvent | null;
+}
+
+export interface GitHubRepositoryChangedEvent {
+  repository: string | null;
 }
 
 export interface ReorderStoriesRequest {
@@ -310,6 +346,10 @@ export interface HistoryStory {
   createdAt: string;
   estimatedAt: string | null;
   rounds: HistoryRound[];
+  /** For a GitHub story: `owner/repo#123`. */
+  externalKey?: string | null;
+  /** For a GitHub story: the issue's github.com address. */
+  externalUrl?: string | null;
 }
 
 export interface HistoryRound {
