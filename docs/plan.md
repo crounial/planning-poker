@@ -277,9 +277,9 @@ Run CI on `ubuntu-latest`. No secrets in logs. No deploy job until crowndog asks
 
 On the Windows machine (user `blake`):
 
-1. Git, **.NET SDK 10.0.404**, **Node.js 26.14.0 LTS**, and Docker Desktop (for the SQL Server container and Testcontainers). Visual Studio 2026 or VS Code with the C# and Angular extensions. SQL Server Express LocalDB is optional if you already have Visual Studio / SQL Server Express and want to skip Docker for interactive work only.
+1. Git, **.NET SDK 10.0.404**, **Node.js 26.14.0 LTS**, and **Podman** (Podman Desktop or the Podman CLI with a `podman machine`; see decision 11) for the SQL Server container and Testcontainers. Visual Studio 2026 or VS Code with the C# and Angular extensions. SQL Server Express LocalDB is optional if you already have Visual Studio / SQL Server Express and want to skip containers for interactive work only.
 2. Clone `crounial/planning-poker`, checkout `main`.
-3. `docker compose up -d` for SQL Server 2025 CU11. Set the API connection string and `sa` password with `dotnet user-secrets` (and a gitignored `.env` for Compose). Do not put passwords in `appsettings.json` or the repo.
+3. `podman compose up -d` for SQL Server 2025 CU11 (`compose.yaml`). Set the API connection string and `sa` password with `dotnet user-secrets` (and a gitignored `.env` for Compose). Do not put passwords in `appsettings.json` or the repo.
 4. `dotnet watch run` on the API (https://localhost:7xxx) and `ng serve` in `web/` with a proxy to the API.
 5. Apply EF migrations on startup in Development, or via `dotnet ef database update`.
 6. Tests: `dotnet test` (starts Testcontainers MsSql; Docker must be running), `ng test`, `npx playwright test` from the repo root.
@@ -392,3 +392,4 @@ Decisions 1, 3, and 9 are already decided by crowndog. Please confirm or overrid
 8. **Timer expiry:** **Notify only**, do not auto-reveal.
 9. **Retention — decided by crowndog:** Store results **indefinitely**. No automatic retention or purge job. The team will clean up the database manually when they deem it necessary.
 10. **Process:** Implement **chunk by chunk on `main`**, tests and CI green, progress report after each fast-forward push, commits as crounial. No force-push, PRs, or tags unless you approve them.
+11. **Container runtime — decided by crowndog:** **Podman**, not Docker (Docker cannot be used on his work machine). The Compose file is `compose.yaml` and runs with `podman compose`; Testcontainers talks to the Podman API (named pipe on Windows). Docker still works with the same files. See the README for setup.

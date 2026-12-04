@@ -8,12 +8,12 @@ namespace PlanningPoker.Api.Tests.Persistence;
 
 /// <summary>
 /// Starts one official SQL Server 2025 container for the whole test run (the same engine family as
-/// Azure SQL Database) and hands each test its own freshly migrated database. Requires Docker.
+/// Azure SQL Database) and hands each test its own freshly migrated database. Requires a container runtime (Podman or Docker); see README.md.
 /// The container password is generated per run and never written anywhere.
 /// </summary>
 public sealed class SqlServerFixture : IAsyncLifetime
 {
-    // Keep in step with docker-compose.yml.
+    // Keep in step with compose.yaml. Fully qualified so Podman never has to guess the registry.
     internal const string Image = "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04";
 
     private readonly MsSqlContainer _container = new MsSqlBuilder(Image)
