@@ -1,4 +1,4 @@
-import { Browser, BrowserContext, Page, expect } from '@playwright/test';
+import { APIRequestContext, Browser, BrowserContext, Page, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -78,4 +78,84 @@ export function contrast(foreground: string, background: string): number {
   };
   const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
+}
+
+// --- GitHub sign-in against the fake GitHub (e2e/fake-github/server.mjs) ------------------------------------
+
+export const FAKE_GITHUB = 'http://127.0.0.1:5090';
+
+/** Steers the fake GitHub: `reset`, `next-user?login=`, `remove-member?login=` (all POST). */
+export async function fakeGitHub(
+  request: APIRequestContext,
+  action: 'reset' | 'next-user' | 'remove-member',
+  login?: string,
+): Promise<void> {
+  const query = login ? `?login=${encodeURIComponent(login)}` : '';
+  const response = await request.post(`${FAKE_GITHUB}/__control/${action}${query}`);
+  expect(response.ok()).toBe(true);
+}
+
+export interface FakeGitHubState {
+  lastRedirectUri: string | null;
+  lastAuthorizeQuery: Record<string, string> | null;
+  revokedUserTokens: number;
+  calls: string[];
+}
+
+export async function fakeGitHubState(request: APIRequestContext): Promise<FakeGitHubState> {
+  const response = await request.get(`${FAKE_GITHUB}/__control/state`);
+  return (await response.json()) as FakeGitHubState;
+}
+
+/** A picture to stand in for the real avatar host, so no test ever reaches the internet for one. */
+const AVATAR_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#2f9e6e"/><circle cx="32" cy="26" r="11" fill="#fff"/><rect x="14" y="42" width="36" height="22" rx="11" fill="#fff"/></svg>';
+
+/**
+ * Nothing leaves the machine: requests to any host other than localhost / 127.0.0.1 are refused, except GitHub's
+ * avatar host, which gets a made-up picture (the app is allowed to show avatars from there).
+ */
+export async function keepOffline(
+  context: BrowserContext,
+  avatars: 'picture' | 'broken' = 'picture',
+) {
+  await context.route(
+    (url) => !['localhost', '127.0.0.1'].includes(url.hostname),
+    (route) => {
+      if (new URL(route.request().url()).hostname === 'avatars.githubusercontent.com') {
+        return avatars === 'picture'
+          ? route.fulfill({ contentType: 'image/svg+xml', body: AVATAR_SVG })
+          : route.abort();
+      }
+      return route.abort();
+    },
+  );
+}
+
+/** A browser that can only talk to the local app and the fake GitHub. */
+export async function newMember(
+  browser: Browser,
+  colorScheme: Scheme = 'light',
+  avatars: 'picture' | 'broken' = 'picture',
+): Promise<{ context: BrowserContext; page: Page }> {
+  const person = await newPerson(browser, colorScheme);
+  await keepOffline(person.context, avatars);
+  return person;
+}
+
+/** Fails clearly when the API on :5080 is not the one Playwright starts (it must be using the fake GitHub). */
+export async function expectFakeGitHubApi(request: APIRequestContext): Promise<void> {
+  const response = await request.get('http://localhost:5080/api/auth/me');
+  const me = (await response.json()) as { enabled: boolean; organization: string | null };
+  expect(
+    me.enabled && me.organization === 'fake-org',
+    'The API on :5080 is not using the fake GitHub (organization fake-org). Stop it and let Playwright start the API, or start yours with the GitHub__* settings from playwright.config.ts.',
+  ).toBe(true);
+}
+
+/** Goes through the real sign-in: the login page, the fake GitHub, the callback, back to the app. */
+export async function signInAs(page: Page, login: string, returnUrl = '/'): Promise<void> {
+  await fakeGitHub(page.request, 'next-user', login);
+  await page.goto(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+  await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
 }

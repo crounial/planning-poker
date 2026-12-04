@@ -239,3 +239,12 @@ export function countsFor(
   ).length;
   return { active, completed: stories.length - active, all: stories.length };
 }
+
+/** A signed-in GitHub account as `/api/auth/me` returns it. Fake values only. */
+export const ada = {
+  id: 'u-1',
+  login: 'ada',
+  name: 'Ada Lovelace',
+  displayName: 'Ada Lovelace',
+  avatarUrl: 'https://avatars.githubusercontent.com/u/1001?v=4',
+};

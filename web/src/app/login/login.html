@@ -1,0 +1,29 @@
+<section class="card narrow login">
+  <h1>Sign in</h1>
+  @if (!auth.loaded()) {
+    <p class="status" role="status">Checking your session…</p>
+  } @else if (!auth.enabled()) {
+    <p class="hint">
+      GitHub sign-in is not set up on this server, so there is nothing to sign in to.
+    </p>
+    <a class="button-link" routerLink="/">Back to start</a>
+  } @else if (auth.account(); as account) {
+    <p class="hint">You are signed in as {{ account.displayName }}.</p>
+    <a class="button-link primary" [href]="destination()">Continue</a>
+  } @else {
+    @if (auth.sessionEnded()) {
+      <p class="alert" role="status">
+        Your sign-in could not be confirmed any more, so it ended. Sign in again to carry on.
+      </p>
+    }
+    <p class="hint">
+      Planning Poker is for members of the <strong>{{ auth.organization() }}</strong> GitHub
+      organization. Sign in with your GitHub account and we will check your membership.
+    </p>
+    <a class="button-link primary github-button" [href]="href()">Sign in with GitHub</a>
+    <p class="hint small">
+      We only read your name, avatar and whether you are in the organization. Your GitHub token is
+      used once and thrown away.
+    </p>
+  }
+</section>

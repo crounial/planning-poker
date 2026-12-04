@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Options;
+using PlanningPoker.Api.Auth;
 
 namespace PlanningPoker.Api.Hosting;
 
@@ -10,7 +11,7 @@ internal static partial class PipelineExtensions
     /// allows <c>'unsafe-inline'</c> for styles (never for scripts). The theme bootstrap is a same-origin file.
     /// </summary>
     internal const string AppContentSecurityPolicy =
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; "
         + "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; "
         + "frame-ancestors 'none'";
 
@@ -162,6 +163,15 @@ internal static partial class PipelineExtensions
         if (app.Environment.IsDevelopment())
         {
             return app;
+        }
+
+        var github = app.Services.GetRequiredService<IOptions<GitHubOptions>>().Value;
+        var githubProblems = github.Problems(production: true);
+        if (githubProblems.Count > 0)
+        {
+            // Refuse to start rather than run with a missing or half-resolved sign-in setup. The text names the
+            // setting, never its value.
+            throw new InvalidOperationException("GitHub settings are not usable: " + string.Join(" ", githubProblems));
         }
 
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PlanningPoker.Startup");

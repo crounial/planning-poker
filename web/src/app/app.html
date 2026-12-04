@@ -8,9 +8,20 @@
         <span class="who-name">{{ you.displayName }}</span>
       </span>
     }
+    @if (auth.account(); as account) {
+      <app-account-chip [account]="account" />
+    } @else if (auth.enabled()) {
+      <a class="header-link" routerLink="/login">Sign in</a>
+    }
     <app-theme-toggle />
   </div>
 </header>
 <main id="main" tabindex="-1">
+  @if (auth.sessionEnded()) {
+    <p class="alert session-ended" role="status">
+      Your GitHub sign-in ended because it could not be confirmed.
+      <a routerLink="/login">Sign in again</a>
+    </p>
+  }
   <router-outlet />
 </main>

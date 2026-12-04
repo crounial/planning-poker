@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PlanningPoker.Api.Rooms;
+using PlanningPoker.Api.Tests.Auth;
 using PlanningPoker.Api.Tests.Persistence;
 using PlanningPoker.Domain.Rooms;
 using PlanningPoker.Infrastructure;
@@ -34,6 +35,8 @@ internal sealed class ApiHarness : IAsyncDisposable
     }
 
     public string ConnectionString { get; }
+
+    public IServiceProvider Services => _factory.Services;
 
     public static async Task<ApiHarness> StartAsync(
         SqlServerFixture sql,
@@ -83,6 +86,15 @@ internal sealed class ApiHarness : IAsyncDisposable
                     [$"ConnectionStrings:{DependencyInjection.ConnectionStringName}"] = connectionString,
                     ["Security:RequireHttps"] = "false",
                 };
+                if (environment == "Production")
+                {
+                    // Production refuses to start without a complete GitHub setup; give it fake values.
+                    foreach (var (key, value) in GitHubTestSettings.ForProduction())
+                    {
+                        values[key] = value;
+                    }
+                }
+
                 foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
                 {
                     values[key] = value;

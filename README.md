@@ -2,7 +2,7 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 12 of 12 (hardening): version 1 is feature-complete; the room page redesign is complete (chunk 4 of 4: keyboard pass, empty and error states, screenshots). A facilitator creates a room; others join as a voter or an
+**Status:** chunk 12 of 12 (hardening): version 1 is feature-complete; the room page redesign is complete (chunk 4 of 4: keyboard pass, empty and error states, screenshots). GitHub sign-in, restricted to one organization, is built (chunk G1 of [docs/github-plan.md](docs/github-plan.md)) and sits beside the room flow: rooms are not gated yet. A facilitator creates a room; others join as a voter or an
 observer. Everyone sees people join and go online live. The room has a backlog: the facilitator can add, edit,
 reorder, skip, delete (if nobody has voted on it), and select the current story, and the board follows that story. A new room still starts with
 "Story 1". Completed stories keep their final estimate. Decks are Fibonacci, T-shirt, or custom (labels can
@@ -478,6 +478,13 @@ Optional environment variables (PowerShell: `$env:NAME = 'value'`):
 - `E2E_SHOTS_DIR`: also save screenshots (voting flow, history, and both colour themes) to this folder. The
   one-time access-token panel is dismissed before each screenshot, so no token appears in them.
 
+The GitHub sign-in specs (`github-signin.e2e.ts`) run against a **fake GitHub** (`web/e2e/fake-github/server.mjs`,
+`127.0.0.1:5090`), never against github.com: Playwright starts it, generates a throwaway RSA key pair for the run,
+and starts the API with `GitHub__*` settings that point at it (re-check every 2 seconds). Those environment
+variables override your user secrets, so your real GitHub App is never used by the tests. The browser contexts
+used by these specs refuse every request to a host other than localhost, and serve a made-up picture for GitHub's
+avatar host. If you start the API yourself it must use the same settings (the specs say so when it does not).
+
 The suite also checks the colour theme (system default, the toggle, persistence, no flash on load) and runs
 [axe](https://github.com/dequelabs/axe-core) (WCAG 2.2 A and AA rules) on every screen in both themes.
 
@@ -499,6 +506,114 @@ Never commit secrets, passwords, or connection strings.
   `.env.example` to `.env` and set `MSSQL_SA_PASSWORD`; then `podman compose up -d`. The container
   publishes port 1433 on `127.0.0.1` only. The Testcontainers tests do not use `.env` or this container;
   they start their own container with a random password.
+
+## GitHub sign-in (chunk G1)
+
+Only members of one GitHub organization may use the app (plan: [docs/github-plan.md](docs/github-plan.md), sections 2
+and 13). Chunk G1 builds the sign-in; it does **not** gate rooms yet (that is chunk G2), so until then it is a
+"Sign in" link in the header, a `/login` page, a 403 page for refused accounts, and the account chip once you are
+in. Without GitHub settings the app behaves exactly as before and shows no sign-in link.
+
+How it works, in short:
+
+- A **private GitHub App owned by the organization** signs people in (the built-in ASP.NET Core OAuth handler, with
+  PKCE and `state`). The person's GitHub token is used **once**, inside the callback, to read who they are and
+  `GET /user/memberships/orgs/{org}`; it is then revoked at GitHub and dropped. It is never stored, logged or put
+  in a cookie. The session cookie (`pp_session`, HTTP-only, `SameSite=Lax`, absolute 8 hours) holds only our own
+  user id.
+- **Fail closed:** only an `active` membership with role `admin` or `member` of exactly the configured organization
+  gets in. Pending invitations, billing managers, non-members, an organization that blocks the app, GitHub being
+  down or rate limited, and any answer the app does not understand all end at the 403 page (`/access-denied`).
+- **Re-check every 15 minutes:** the app signs a JSON Web Token with its private key, exchanges it for an
+  installation token (cached in memory, refreshed with 5 minutes left) and asks
+  `GET /orgs/{org}/members/{login}` for each signed-in user. `204` keeps them, `404` revokes (the cookie stops
+  working on the next request). Anything else (GitHub down, rate limit, a `302`) is "unknown": they keep the
+  session, but not for more than 2 hours without a confirmation, after which they must sign in again.
+- Rooms, votes and the hub still use participant tokens in this chunk.
+
+### Settings (`GitHub` section; environment variables use `__`)
+
+| Setting                     | Default                              | Meaning                                                                                      |
+| --------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `GitHub:Organization`       | none, **never guessed**              | The organization login (the `github.com/<login>` slug). Required in Production.              |
+| `GitHub:ClientId`           | none                                 | The GitHub App's client ID (also the issuer of its JWT). Required in Production.             |
+| `GitHub:ClientSecret`       | none, **secret**                     | The GitHub App's client secret. Required in Production.                                      |
+| `GitHub:PrivateKey`         | none, **secret**                     | The App's private key: the PEM, or **the base64 of the `.pem` file** (use this; see below). Needed for the re-check. Required in Production. |
+| `GitHub:SessionLifetime`    | `08:00:00`                           | How long a sign-in lasts. Absolute: using the app never extends it.                          |
+| `GitHub:ReCheckInterval`    | `00:15:00`                           | How often membership is re-checked.                                                          |
+| `GitHub:ReCheckGrace`       | `02:00:00`                           | How long a member who cannot be re-confirmed keeps their session.                            |
+| `GitHub:ApiVersion`         | `2026-03-10`                         | Sent as `X-GitHub-Api-Version`.                                                              |
+| `GitHub:AuthorizeEndpoint`, `TokenEndpoint`, `ApiBaseUrl`, `AllowCustomEndpoints` | github.com | Only for the fake GitHub in tests; Production refuses anything but github.com unless `AllowCustomEndpoints` is true. |
+
+Without `Organization`, `ClientId` and `ClientSecret` sign-in is off (`GET /api/auth/me` says `"enabled": false`,
+`/api/auth/github/login` answers 503). Without `PrivateKey` sign-in works but nothing is re-checked, so sessions
+simply end after `SessionLifetime`. Production **refuses to start** when any of the four is missing, still looks
+like an unresolved `@Microsoft.KeyVault(...)` reference, or when the organization name is malformed.
+
+### What you do by hand to sign in with your real account
+
+You need to be an **owner** of the organization (or a member the owners made a GitHub App manager). Nothing here
+is done by the repository or its tests, and **no secret may be pasted into chat, a file in the repo, a screenshot
+or a commit**.
+
+1. **Register the app.** On GitHub: your organization, **Settings**, **Developer settings**, **GitHub Apps**,
+   **New GitHub App** ([GitHub's guide](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)).
+   - Name: anything unique (for example `<org>-planning-poker-dev`). Homepage URL: the repository URL is fine.
+   - **Callback URL**: add both `http://localhost:4200/api/auth/github/callback` and
+     `http://localhost:5080/api/auth/github/callback` (exact; no wildcards).
+   - Leave **Expire user authorization tokens** ticked. Leave **Request user authorization (OAuth) during
+     installation** and **Enable Device Flow** off. **Untick Webhook, Active.**
+   - **Permissions:** Repository permissions, **Issues: Read-only**; Organization permissions, **Members:
+     Read-only**. Nothing else.
+   - **Where can this GitHub App be installed?** **Only on this account.**
+2. On the app's settings page: copy the **Client ID**, press **Generate a new client secret** (copy it now; it is
+   shown once) and press **Generate a private key** (a `.pem` file downloads).
+3. **Install the app on the organization:** the app's page, **Install App**, pick the organization, **Only select
+   repositories**, and choose the repositories that will hold the estimation issues.
+4. **Put the settings in user secrets** (they are stored outside the repository, in your user profile). Run from the
+   repository root; replace the placeholders:
+
+   ```powershell
+   dotnet user-secrets --project src/PlanningPoker.Api set "GitHub:Organization" "<your-org-login>"
+   dotnet user-secrets --project src/PlanningPoker.Api set "GitHub:ClientId" "<client id>"
+   dotnet user-secrets --project src/PlanningPoker.Api set "GitHub:ClientSecret" "<client secret>"
+   # The private key as base64 of the .pem file (a value starting with "-----" is read as a command-line option)
+   $key = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\<app>.private-key.pem"))
+   dotnet user-secrets --project src/PlanningPoker.Api set "GitHub:PrivateKey" $key
+   Remove-Variable key
+   ```
+
+   On Linux or macOS: `dotnet user-secrets --project src/PlanningPoker.Api set "GitHub:PrivateKey" "$(base64 -w0 path/to/app.private-key.pem)"`
+   (`base64 -i file` on macOS). Then delete the downloaded `.pem` or keep it somewhere private.
+5. **Apply the new migration** (adds the `Users` table): `dotnet ef database update --project src/PlanningPoker.Infrastructure --startup-project src/PlanningPoker.Api`
+   (see [Database](#database)). Start the API and `npm start` as in [Run locally](#run-locally).
+6. **Check it** at <http://localhost:4200>:
+   - The header shows **Sign in**. Press it, then **Sign in with GitHub**. GitHub asks you to authorize the app
+     (the first time only). You come back signed in, with your name and avatar and a **Sign out** button.
+   - Sign in with a **second GitHub account that is not in the organization**: you must land on a 403 page that
+     names the organization and your account. Try a pending invitation too, if you have one.
+   - **Check the re-check** (this is the one thing that needs real GitHub): add the secret
+     `GitHub:ReCheckInterval` = `00:00:30`, restart the API, sign in, wait a minute. The API log must say
+     `Membership re-check: 1 checked, 1 confirmed`. If it says `Could not re-confirm <you> (Redirected)` instead,
+     the installation token cannot see your membership (for example it is concealed): tell the maintainers, that
+     answer decides the design (plan 2.6, item 1). Then remove the member from the organization and watch the log
+     say `1 revoked`; reloading the app then lands on the 403 page. Remove the `ReCheckInterval` secret afterwards.
+   - Tell the maintainers what you see for: a concealed member, a public member, an outside collaborator, and
+     whether the organization uses SAML single sign-on (plan 2.6, items 1 to 3).
+
+If sign-in goes wrong, the access-denied page says "We could not check your membership" and the API log has the
+reason without any token in it (for example `Looking up the app's installation on the organization failed`,
+which means the app is not installed on the organization, or `The app's installation belongs to a different
+account than GitHub:Organization`).
+
+For Azure later: a second (production) GitHub App owned by the organization, a Key Vault holding the client secret
+and the private key (the base64 form is about 2 KB; Key Vault secrets can be 25 KB), App Service settings that are
+Key Vault references for `GitHub__ClientSecret` and `GitHub__PrivateKey`, plain settings for `GitHub__Organization`
+and `GitHub__ClientId`, and the Azure callback URL registered on that app.
+
+The Content-Security-Policy allows images from `https://avatars.githubusercontent.com` (account avatars) and
+nothing else new. The access-denied page is served by the API with status **403** (the Angular route of the same
+name is what `ng serve` shows).
 
 ## The room page
 

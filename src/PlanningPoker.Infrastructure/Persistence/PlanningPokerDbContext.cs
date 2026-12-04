@@ -1,9 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Users;
 
 namespace PlanningPoker.Infrastructure.Persistence;
 
-/// <summary>EF Core model for rooms, participants, stories, and votes (SQL Server / Azure SQL).</summary>
+/// <summary>EF Core model for rooms, participants, stories, votes, and signed-in users (SQL Server / Azure SQL).</summary>
 public class PlanningPokerDbContext(DbContextOptions<PlanningPokerDbContext> options) : DbContext(options)
 {
     public DbSet<Room> Rooms => Set<Room>();
@@ -13,6 +14,8 @@ public class PlanningPokerDbContext(DbContextOptions<PlanningPokerDbContext> opt
     public DbSet<Story> Stories => Set<Story>();
 
     public DbSet<Vote> Votes => Set<Vote>();
+
+    public DbSet<User> Users => Set<User>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

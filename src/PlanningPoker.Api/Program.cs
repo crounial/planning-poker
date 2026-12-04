@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication;
+using PlanningPoker.Api.Auth;
 using PlanningPoker.Api.Hosting;
 using PlanningPoker.Api.Realtime;
 using PlanningPoker.Api.Rooms;
@@ -27,9 +28,13 @@ builder.Services
     .AddSignalR()
     .AddJsonProtocol(options =>
         options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
+// Rooms and the hub still authenticate by participant token, so that stays the default scheme. The GitHub session
+// cookie is a second scheme that only the /api/auth endpoints read (sign-in is side by side until chunk G2).
 builder.Services
-    .AddAuthentication()
-    .AddScheme<AuthenticationSchemeOptions, ParticipantTokenHandler>(ParticipantTokenAuthentication.Scheme, null);
+    .AddAuthentication(options => options.DefaultScheme = ParticipantTokenAuthentication.Scheme)
+    .AddScheme<AuthenticationSchemeOptions, ParticipantTokenHandler>(ParticipantTokenAuthentication.Scheme, null)
+    .AddPlanningPokerGitHub();
+builder.Services.AddPlanningPokerGitHubServices();
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<PresenceService>();
 builder.Services.AddHostedService<PresenceReset>();
@@ -61,6 +66,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapPlanningPokerHealth();
+app.MapAuthEndpoints();
 app.MapRoomEndpoints();
 app.MapVoteEndpoints();
 app.MapStoryEndpoints();

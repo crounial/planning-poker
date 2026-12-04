@@ -8,6 +8,7 @@ public static class UniqueViolations
 {
     public const string RoomCodeIndex = "IX_Rooms_Code";
     public const string ParticipantNameIndex = "IX_Participants_RoomId_DisplayName";
+    public const string UserGitHubIdIndex = "IX_Users_GitHubUserId";
 
     // 2601: duplicate key in a unique index. 2627: duplicate key in a unique constraint.
     public static bool IsViolationOf(DbUpdateException exception, string indexName)

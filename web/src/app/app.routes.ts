@@ -8,5 +8,15 @@ export const routes: Routes = [
     loadComponent: () => import('./room/room').then((m) => m.RoomPage),
     title: 'Room · Planning Poker',
   },
+  {
+    path: 'login',
+    loadComponent: () => import('./login/login').then((m) => m.LoginPage),
+    title: 'Sign in · Planning Poker',
+  },
+  {
+    path: 'access-denied',
+    loadComponent: () => import('./access-denied/access-denied').then((m) => m.AccessDeniedPage),
+    title: 'Access denied · Planning Poker',
+  },
   { path: '**', redirectTo: '' },
 ];

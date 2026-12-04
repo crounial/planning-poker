@@ -1,0 +1,24 @@
+<span class="account-chip">
+  <span class="who" [attr.title]="'Signed in with GitHub as ' + account().login">
+    @if (photo(); as url) {
+      <img
+        class="avatar avatar-photo"
+        [src]="url"
+        alt=""
+        width="32"
+        height="32"
+        referrerpolicy="no-referrer"
+        (error)="onPhotoError()"
+      />
+    } @else {
+      <app-avatar [name]="account().displayName" />
+    }
+    <span class="who-name">{{ account().displayName }}</span>
+  </span>
+  <button type="button" class="link-button" [disabled]="signingOut()" (click)="signOut()">
+    Sign out
+  </button>
+  @if (error()) {
+    <span class="field-error" role="alert">Could not sign out. Try again.</span>
+  }
+</span>

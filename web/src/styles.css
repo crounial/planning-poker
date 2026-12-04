@@ -1498,3 +1498,54 @@ button.danger {
   gap: 0.5rem;
   margin-top: 0.6rem;
 }
+
+/* GitHub sign-in (chunk G1) */
+.button-link.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.avatar-photo {
+  object-fit: cover;
+  background: var(--border);
+}
+
+.link-button {
+  border: none;
+  background: none;
+  padding: 0.25rem 0.1rem;
+  font-weight: 500;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.header-link {
+  font-weight: 600;
+}
+
+.denied .actions,
+.login .button-link {
+  margin-top: 0.5rem;
+}
+
+.denied .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.small {
+  font-size: 0.875rem;
+  margin: 1rem 0 0;
+}
+
+.session-ended {
+  max-width: 62rem;
+}

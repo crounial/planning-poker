@@ -1,8 +1,8 @@
 # GitHub sign-in and GitHub-issue stories: plan
 
-Status: **proposal, not approved. No product code until crowndog approves** (and answers or accepts the defaults in
-"Open questions"). First written on 4 December 2026 on top of `cfe61ac`; **revised the same day after crowndog's
-review of `fc7163c`** (see the next section).
+Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunk G1 is built and pushed (see "G1 status"
+under section 11); G2 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
+same day after crowndog's review of `fc7163c`** (see the next section).
 
 The request, verbatim from crowndog:
 
@@ -325,18 +325,33 @@ Used for **issue fetches and the 15-minute membership re-check**, never for anyt
   browser and holds no real secret, so **every automated test uses a fake GitHub (section 8)** and a real
   end-to-end sign-in is a manual check by crowndog (section 13).
 
-### 2.6 Unverified, to settle in the G1 spike (against a real dev app, by crowndog, or captured fixtures)
+### 2.6 The G1 spike: what was settled, and what only real GitHub can settle
 
-1. What an **installation token** gets from `GET /orgs/{org}/members/{login}` for a public member, a concealed
-   member and a non-member (`204` / `302` / `404`?). Decides whether the 15-minute re-check works (2.2).
-2. Whether installation tokens are affected by SAML SSO enforcement.
-3. Which `role` values a `billing_manager` and an outside collaborator produce on `GET /user/memberships/orgs/{org}`
-   (outside collaborators are not org members and are expected to get `404`).
-4. `DELETE /applications/{client_id}/token` revoking a GitHub App user token.
-5. Fields returned with `application/vnd.github.html+json` (section 5.1).
-6. The `redirect_uri` through the Angular dev proxy, `localhost` versus `127.0.0.1`, and the avatar host.
-7. Multi-line PEM in a Key Vault secret.
-8. SignalR server-side abort of a user's connections (2.2).
+Chunk G1 was built without any real GitHub access (the box has no browser and no secrets, and unauthenticated calls
+to `api.github.com` from it are limited to 60 an hour). Each item below is either **settled** (by the official docs
+re-read on 4 December 2026, or by a test that runs in the repository) or **open** (needs crowndog's real dev app).
+The code handles every open item fail-safe, so none of them can let a non-member in.
+
+| # | Item | Status | Finding |
+| - | ---- | ------ | ------- |
+| 1 | What an installation token gets from `GET /orgs/{org}/members/{login}` for a public member, a concealed member and a non-member | **Open** | The docs say: `204` if the requester is an organization member and the user is a member; `302` if the requester is not an organization member; `404` if the requester is a member and the user is not. Whether an installation token counts as "the requester is a member" is not stated. The code treats `204` as confirmed, `404` as removed and **everything else (including `302`) as unknown**: the user keeps the session until the 2-hour grace ends, then signs in again. Worst case if installation tokens always get `302`: everyone is asked to sign in again every 2 hours, nobody is let in wrongly. **Manual check in the README (step 6): the log line after one re-check.** If it is `Redirected`, the fallback is Q29 (accept the 8-hour bound) and the grace rule is switched off for that case. |
+| 2 | Are installation tokens affected by SAML SSO enforcement? | **Open** | Not stated in the docs read. At sign-in, a SAML-protected organization that has not authorized the session makes the membership call answer `403`, which is shown as "did not allow this sign-in" (reason `blocked`); the re-check treats `403` as unknown. Ask crowndog whether the organization uses SAML. |
+| 3 | `role` values for billing managers and outside collaborators on `GET /user/memberships/orgs/{org}` | **Settled (docs), outside collaborators open** | The response schema's `role` enum is `admin`, `member`, `billing_manager`; `state` is `active` or `pending`. Billing managers get their own refusal page; any other value is refused as "could not check". An outside collaborator is not an organization member; the endpoint is expected to answer `404`, which is refused as "not a member". Either way the result is a refusal. |
+| 4 | `DELETE /applications/{client_id}/token` revokes a GitHub App user token | **Settled (docs), live call open** | Docs: Basic authentication with the client ID and client secret (an `Authorization: Bearer` header would replace it), JSON body `{"access_token": ...}`, `204` on success, `422` when spammed; the page says the endpoint works for both `gho_` (OAuth app) and `ghu_` (GitHub App) tokens. The client sends exactly that and never fails the sign-in if it errors (best effort; the token expires in 8 hours anyway because "Expire user authorization tokens" is on). The fake GitHub verifies the Basic header and the body. |
+| 5 | Fields returned with `application/vnd.github.html+json` (section 5.1) | **Open, not G1 work** | Belongs to chunk G4. |
+| 6 | The `redirect_uri` through the Angular dev proxy, `localhost` versus `127.0.0.1`, and the avatar host | **Settled by test; avatar host open** | The proxy does not rewrite the `Host` header, so the API builds `http://localhost:4200/api/auth/github/callback` and GitHub is sent exactly that (Playwright asserts the `redirect_uri` the fake received). Behind a TLS-terminating proxy the scheme comes from `X-Forwarded-Proto` when `Security:ForwardedHeaders` is on (xUnit asserts `https://...`). GitHub matches callbacks exactly, so register `localhost` URLs and always browse at `localhost`, never `127.0.0.1`. Avatar host: `avatars.githubusercontent.com` (community posts; the docs show the field but not the host). The CSP allows only that host, the UI uses an `<img>` only for URLs under it, and a failed load falls back to a letter avatar, so a wrong guess costs a letter, not a broken page. |
+| 7 | Multi-line PEM in a Key Vault secret | **Settled (docs)** | Key Vault secrets can be 25 KB; multi-line values need `--file` and come back with literal `\n`. `GitHub:PrivateKey` therefore accepts the PEM, the PEM with literal `\n`, or the **base64 of the `.pem` file** (the documented way; about 2 KB), all covered by tests. Production refuses to start when a value is still an unresolved `@Microsoft.KeyVault(...)` reference. |
+| 8 | SignalR server-side abort of a user's connections | **Deferred to G2** | Hub connections are still bound to participant tokens, not users, so there is nothing to abort yet. G1 ships the seam (`ISessionRevocationListener`, called when the re-check revokes someone, nothing registered); G2 registers the listener that sends `accessRevoked` and closes the connections. |
+
+Two things the G1 build found that the plan had not foreseen:
+
+- ASP.NET Core's own request logging (`Microsoft.AspNetCore.Hosting.Diagnostics`) writes the full URL of every
+  request at Information level, which includes the one-time `code` and the `state` of the OAuth callback. G1 turns
+  that category down to Warning in `appsettings.json` and `appsettings.Development.json`; the app's own request log
+  line has the path only. A test signs in with a logger attached and asserts that no code, state, token, client
+  secret or key text appears anywhere.
+- The OAuth handler's correlation cookie defaults to `SameSite=None`, which browsers drop on plain `http://localhost`,
+  so sign-in would loop. G1 sets it to `Lax` (the callback is a top-level GET navigation, which carries Lax cookies).
 
 ---
 
@@ -937,7 +952,7 @@ Compared with the first version: the token store, refresh logic and reconnect UI
 gate vanished from G5, the image proxy left the core, facilitator swap was added to G2 and G3, and the security pass
 moved from G8 to G7.
 
-**G1. Org-gated sign-in and GitHub client foundation (side by side with the token flow)**
+**G1. Org-gated sign-in and GitHub client foundation (side by side with the token flow)  - DONE**
 - Scope: `User` table and migration; cookie + `AddOAuth("GitHub")` with PKCE; **membership check at sign-in with the
   decision table, 403 route and page**; `/api/auth/*` endpoints; installation-token service (JWT signing, discovery,
   cache, single-flight) and the typed `GitHubApiClient` shell; the **periodic membership re-check hosted service**
@@ -953,6 +968,19 @@ moved from G8 to G7.
   access-denied page); Playwright (sign in, non-member 403 page, member removed, sign out, session expiry, axe
   light and dark).
 - No behaviour change for existing rooms.
+
+**G1 status (done).** Built exactly as scoped, with these differences:
+- *Deferred to G2:* the hub's `accessRevoked` message and closing connections (there is no user on a hub connection
+  yet); G1 has the `ISessionRevocationListener` seam and a test that it is called. The antiforgery filter is on the
+  one new unsafe endpoint (`POST /api/auth/logout`); the old token endpoints are untouched, as scoped.
+- *Added:* `GET /api/auth/github/login?select=1`, which adds `prompt=select_account` so the 403 page can offer "Sign in
+  with a different account" (unverified against real GitHub; the parameter is documented for the web flow, and the
+  fake GitHub shows an account picker for it). After a removal is detected, the one `403` that `/api/auth/me`
+  answers also clears the session cookie, so that person can sign in with another account.
+- *Spike:* section 2.6 above; items 1, 2 and part of 3, 4 and 6 are open until crowndog does README step 6.
+- *Tests added:* xUnit (see the report for counts), Vitest, Playwright (a fake GitHub in Node with a per-run RSA key,
+  14 specs including axe in both themes). Nothing in any test reaches github.com.
+
 
 **G2. Identity replaces tokens in rooms; movable facilitator (server)**
 - Scope: `Room.CreatedByUserId`, `Participant.UserId`, unique `(RoomId, UserId)`; create, join and resume by
@@ -1061,7 +1089,7 @@ moved from G8 to G7.
 ## 13. What crowndog must supply and do by hand (the box cannot)
 
 The agent box has no browser, holds no real secret and must not run a tunnel, so these are manual and happen on
-your own machine and GitHub account. None of it is needed until the plan is approved and G1 is built.
+your own machine and GitHub account. The plan is approved and G1 is built; the README section "GitHub sign-in (chunk G1)" has the exact steps and commands (they supersede the summary below).
 
 **crowndog must supply (decisions and values):**
 
