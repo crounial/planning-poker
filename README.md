@@ -53,7 +53,7 @@ the reason with a **Try again** button.
 | ---------------- | ----------------------------------------------------------------------------------------- |
 | .NET SDK         | 10.0.404 (LTS), pinned in `global.json`                                                   |
 | Angular          | 22.3.x (`web/`) with the Angular CDK (drag and drop, virtual scroll), Vitest unit tests, ESLint (`angular-eslint`) |
-| Node.js          | 26.14.0 LTS (`.nvmrc`)                                                                    |
+| Node.js          | 22.22.3+, 24.15.0+ or 26+ (Angular 22's range; `.nvmrc` picks 22)                        |
 | Test runner      | xUnit v3 4.0.3 on Microsoft.Testing.Platform                                              |
 | EF Core          | 10.0.15 (`Microsoft.EntityFrameworkCore.SqlServer`), `dotnet-ef` 10.0.15                  |
 | Database         | Azure SQL Database in production; SQL Server 2025 CU11 container locally                  |
@@ -64,14 +64,15 @@ the reason with a **Try again** button.
 ## Prerequisites (Windows)
 
 1. [.NET SDK 10.0.404](https://dotnet.microsoft.com/download/dotnet/10.0)
-2. [Node.js 26.14.0 LTS](https://nodejs.org/) (includes npm)
+2. [Node.js](https://nodejs.org/) 22.22.3 or later 22.x, 24.15.0 or later 24.x, or 26+ (includes npm). Tested with
+   22.23.2 and 26.14.0. This is the range Angular 22 supports, set in `web/package.json` `engines`.
 3. Git
 4. [Podman](https://podman.io/) (Podman Desktop, or the Podman CLI) with a **running** Podman machine, plus a
    Compose provider. `dotnet test` starts a SQL Server 2025 container (Testcontainers), and the local database
    uses `podman compose`. The first run pulls the image (about 1.5 GB). Setup is in
    [Containers with Podman](#containers-with-podman). Docker also works with the same files.
 
-Check with `dotnet --version` (expect `10.0.404`) and `node --version` (expect `v26.14.0`).
+Check with `dotnet --version` (expect `10.0.404`) and `node --version` (expect v22.22.3 or later, v24.15.0 or later, or v26 or later).
 
 ## Windows quick start (PowerShell and Podman)
 
