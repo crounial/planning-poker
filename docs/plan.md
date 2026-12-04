@@ -241,6 +241,8 @@ If Basic feels tight, step up to **S0** (~$12.41 + $14.52 ≈ **$27/month**). Ge
 
 **Addendum for the GitHub sign-in (G7).** It adds no compute. The production GitHub App is free, and one **Azure Key Vault** (Standard) holds its two secrets (the client secret and the private key); Key Vault bills secret reads per 10,000 operations, which is pennies a month at this scale (check the current Azure price before relying on that). The app reads the secrets through App Service Key Vault references, so the web app's managed identity needs the *Key Vault Secrets User* role. GitHub's API calls (membership re-check every 15 minutes, issue fetches) cost nothing but share the organization's hourly GitHub budget, protected by per-person limits. Steps: README, "GitHub sign-in in Azure".
 
+**Addendum: Bicep and Azure Pipelines (4 December 2026).** The hosting decisions above are now code: `infra/main.bicep` creates the B1 Linux App Service plan and web app (.NET 10, one instance, WebSockets and Always On, system-assigned identity), the Azure SQL logical server with Microsoft Entra-only authentication, the Basic database, a Key Vault in RBAC mode with *Key Vault Secrets User* for the web app, the app settings (Key Vault references for the two GitHub secrets, which Bicep never creates) and an optional Log Analytics workspace; `azure-pipelines.yml` builds, tests, applies an EF Core migrations bundle and deploys on a Microsoft-hosted Ubuntu agent through a workload identity federation service connection. Monthly list cost is about $17 (East US) to $18 (Central US), from the Azure Retail Prices API on 4 December 2026. Steps: README, "Deploy with Bicep and Azure Pipelines".
+
 GitHub Actions minutes for this private repo are likely to stay inside the included GitHub plan; confirm against [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) if usage grows.
 
 ---
@@ -380,7 +382,7 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 - **Added by crowndog during this chunk:** a proper dark theme: follows `prefers-color-scheme` (live), a System / Light / Dark toggle in the header remembered in `localStorage` (preference only), no flash on load, WCAG AA contrast in both themes, checked by Vitest and Playwright (including axe).
 - **Delivered:** see the README sections "Themes and accessibility", "Hardening and production settings", and "Deploying to Azure". CI (a .NET job, an Angular job, and a Playwright job with a SQL Server service) is written but kept outside the repository until the push token has the `workflow` scope.
 
-**Out of these chunks (later, after a new approval):** Entra ID / Microsoft-account sign-in, Jira or Azure DevOps import, Azure deploy pipeline, Azure SignalR scale-out.
+**Out of these chunks (later, after a new approval):** Entra ID / Microsoft-account sign-in, Jira or Azure DevOps import, ~~Azure deploy pipeline~~ (done: Azure Pipelines and Bicep, see the addendum in section 9), Azure SignalR scale-out.
 
 ---
 

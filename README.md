@@ -880,7 +880,8 @@ the security log lines.
 
 ## Deploying to Azure (App Service and Azure SQL)
 
-This is a guide for a first deployment; nothing in the repository deploys for you and no secret belongs in it.
+This is the manual guide for a first deployment; no secret belongs in the repository. To have Bicep create the
+resources and an Azure Pipeline deploy them, see [Deploy with Bicep and Azure Pipelines](#deploy-with-bicep-and-azure-pipelines).
 The target is one **Linux App Service** (B1 or better, .NET 10) plus **Azure SQL Database**, as costed in
 [`docs/plan.md`](docs/plan.md). Replace the `<placeholders>`.
 
@@ -1039,10 +1040,218 @@ repository, a ticket, a chat or a screenshot, and none is ever typed into the ap
 For a custom domain, add the domain and a managed certificate in App Service and put the host name in
 `AllowedHosts`. To tighten trust in forwarded headers, replace `AllowAnyProxy` with `KnownNetworks`.
 
+## Deploy with Bicep and Azure Pipelines
+
+The steps in [Deploying to Azure](#deploying-to-azure-app-service-and-azure-sql) can be done by hand. This section
+automates them: `infra/main.bicep` creates the Azure resources and `azure-pipelines.yml` builds, tests and deploys
+the app on a Microsoft-hosted agent. Nothing in either file is a secret or a real identifier: names and IDs come from
+pipeline variables and environment variables, and the two GitHub secrets live only in Key Vault.
+
+| File                                  | What it is                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `infra/main.bicep`                    | Resource group deployment: web app, SQL, Key Vault, role assignment, app settings, optional monitoring |
+| `infra/main.bicepparam`               | Reads every value from an environment variable (no values in the repository)                            |
+| `infra/bicepconfig.json`              | Linter rules (warnings are treated as failures by `scripts/validate-infra.sh`)                          |
+| `infra/grant-sql-access.cs`           | One-file `dotnet run` program: creates the web app's database user and gives it read/write, idempotently |
+| `azure-pipelines.yml`                 | Build, test, package, optional Bicep, migrate, deploy, health check                                     |
+| `scripts/validate-infra.sh`           | Bicep build, lint and parameter check with 0 warnings allowed (runs in the pipeline's Build stage)      |
+
+### What gets created, and what it costs
+
+Resource group scope; every resource is named from the web app name you choose. List prices in USD per month, checked
+on 4 December 2026 with the [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices),
+before tax and discounts. The App Service price differs a little by region.
+
+| Resource                                   | Settings                                                                                                           | East US     | Central US  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ----------- | ----------- |
+| App Service plan (Linux)                   | **B1**, one instance (the app keeps rooms, timers and SignalR groups in memory: never scale out without a backplane) | $12.41      | $13.14      |
+| Web app                                    | .NET 10 (`DOTNETCORE\|10.0`), HTTPS only, TLS 1.2+, FTPS and basic-auth publishing off, WebSockets on, Always On, ARR affinity off, health check `/api/health`, system-assigned identity | in the plan | in the plan |
+| Azure SQL logical server                   | **Microsoft Entra-only** sign-in (no SQL login, no password), TLS 1.2, firewall rule "allow Azure services"         | $0          | $0          |
+| Azure SQL Database                         | **Basic** (5 DTU, 2 GB) at $0.161 a day; `S0` is a parameter                                                       | $4.83       | $4.83       |
+| Key Vault                                  | Standard, RBAC mode, soft delete (7 days), purge protection; $0.03 per 10,000 operations                           | pennies     | pennies     |
+| Log Analytics workspace (`enableMonitoring`) | 30-day retention; the app's JSON console log, platform and audit logs. First 5 GB a month free, then about $2.30 a GB | $0 (this app writes little) | $0 |
+| Application Insights (`enableApplicationInsights`) | **Off by default**, see below                                                                                 | $0 when off | $0 when off |
+| **Total**                                  |                                                                                                                    | **about $17.2 a month** | **about $18.0 a month** |
+
+The first row is `$0.017` an hour (East US) or `$0.018` an hour (Central US) times 730 hours; the database row is
+the daily rate times 30. Data transfer out and backup storage beyond the database's own size are extra (Basic
+includes backup storage up to its size). Compute and database are charged while the resources exist, running or not:
+stopping the web app does not stop its plan.
+
+Design choices worth knowing:
+
+- **No password anywhere.** The SQL server accepts only Microsoft Entra sign-ins. The web app signs in with its own
+  managed identity (`Authentication=Active Directory Managed Identity`, a connection string with no secret). The
+  pipeline signs in as the service connection's identity (`Active Directory Default`, which uses its `az login`).
+  Managed Identity rather than `Default` is used for the app because it asks for exactly one credential instead of
+  probing a chain of them, which matches the [manual guide](#deploying-to-azure-app-service-and-azure-sql).
+- **The two GitHub secrets are never created by Bicep.** The template only creates the vault, the *Key Vault Secrets
+  User* role for the web app's identity, and the app settings `GitHub__ClientSecret` and `GitHub__PrivateKey` as
+  unversioned `@Microsoft.KeyVault(SecretUri=...)` references to secrets named `github-client-secret` and
+  `github-private-key`. You add the two secret values to the vault yourself (step 6 below).
+- **Production needs these, and the template sets them:** `ASPNETCORE_ENVIRONMENT=Production`, `AllowedHosts` (the
+  default host name, plus `additionalHosts` for custom domains), `GitHub__Organization`, `GitHub__ClientId`, the two
+  references, and `ConnectionStrings__PlanningPoker`. `Security__RequireHttps` and forwarded headers are already
+  on in `appsettings.Production.json`. `Security__RequireTrustedTypes` is a parameter (`requireTrustedTypes`, default
+  `false`; stage it first, see [GitHub sign-in in Azure](#github-sign-in-in-azure-chunk-g7)).
+- **Migrations** are applied by the pipeline with an EF Core *migrations bundle* (`dotnet ef migrations bundle
+  --self-contained -r linux-x64`), a standalone executable, before the new code is deployed. The app never changes
+  its own schema, so its database user gets only `db_datareader` and `db_datawriter`.
+- **The database user for the web app cannot be created by Bicep.** `infra/grant-sql-access.cs` does it (and the
+  pipeline runs it as a no-op check on every deploy), see step 7.
+- **Monitoring is the app's own logs, not request telemetry.** The diagnostic setting sends the console log (which
+  deliberately contains route templates, never room codes) and platform and audit logs to Log Analytics; it leaves out
+  `AppServiceHTTPLogs`, which record every URL. Application Insights auto-instrumentation is off by default for the
+  same reason: it records full request URLs, and room codes are part of them. Turning it on also sets
+  `APPINSIGHTS_JAVASCRIPT_ENABLED=false`, because the injected browser script would be refused by the page's
+  Content Security Policy.
+- **Plain resources, not Azure Verified Modules.** About 300 lines, no registry to reach, and every property is visible.
+  Microsoft's [AVM](https://azure.github.io/Azure-Verified-Modules/) modules for these resources are a drop-in
+  alternative if you prefer them.
+- **Pipeline test strategy.** Microsoft-hosted Ubuntu agents have Docker, so the Build stage runs **all** tests,
+  including the API tests that start SQL Server 2025 in a container through Testcontainers (about 6 minutes). The
+  `runSqlBackedTests` parameter turns that off to run only the domain tests. The Playwright browser tests are **not**
+  run in the pipeline (they need a database, the API, a browser and the fake GitHub server); run them locally before
+  merging, see [End-to-end tests](#end-to-end-tests). The Build stage also runs lint, Prettier, `ng build` (fails on
+  any warning), Vitest, `dotnet format --verify-no-changes`, a warnings-as-errors .NET build, and the Bicep check.
+
+### One-time setup
+
+You need an Azure subscription (Owner, or Contributor plus User Access Administrator, on a new resource group), the
+right to create groups and app registrations in your Microsoft Entra tenant, an Azure DevOps organization and project
+with Microsoft-hosted parallelism, and `az` signed in (`az login`). Replace the `<placeholders>`; examples use the
+default names from `azure-pipelines.yml`.
+
+1. **Resource group.**
+
+   ```powershell
+   az group create --name rg-planning-poker --location centralus
+   ```
+
+2. **An Entra group for the SQL administrators.** The server's one Entra administrator should be a *group*, so people
+   and the pipeline can be added without redeploying. Put yourself in it:
+
+   ```powershell
+   az ad group create --display-name planning-poker-sql-admins --mail-nickname planning-poker-sql-admins --query id --output tsv
+   az ad group member add --group planning-poker-sql-admins --member-id (az ad signed-in-user show --query id --output tsv)
+   ```
+
+   Keep the printed **object ID**: it is `SQL_ADMIN_OBJECT_ID`, and the group's display name is `SQL_ADMIN_LOGIN`.
+3. **Service connection with workload identity federation** (no secret to store or rotate). In Azure DevOps: *Project
+   settings, Service connections, New service connection, Azure Resource Manager, App registration (automatic),
+   Workload identity federation*; scope level *Subscription*, pick the **resource group** from step 1, name it
+   `planning-poker-azure` (or change `azureServiceConnection` in `azure-pipelines.yml`), and leave *Grant access
+   permission to all pipelines* off. This gives its identity *Contributor* on that resource group only. See
+   [Use an Azure Resource Manager service connection](https://learn.microsoft.com/azure/devops/pipelines/library/connect-to-azure).
+   The pipeline's `AzureCLI@2` and `AzureWebApp@1` tasks both support it. (Connections created with the Azure DevOps
+   issuer retire on 1 July 2027; new ones use the Microsoft Entra issuer by default.)
+4. **Let that identity do what the pipeline needs.** Find its **object ID** (the service principal behind the
+   connection, shown under *Manage Service Principal* on the connection; not the app registration's object ID), then:
+
+   ```powershell
+   # Bicep creates a role assignment (web app identity -> Key Vault Secrets User), which Contributor may not do.
+   az role assignment create --assignee-object-id <service-principal-object-id> --assignee-principal-type ServicePrincipal `
+     --role "Role Based Access Control Administrator" --scope (az group show --name rg-planning-poker --query id --output tsv)
+
+   # The pipeline applies migrations as the SQL administrator, so it must be in the admin group.
+   az ad group member add --group planning-poker-sql-admins --member-id <service-principal-object-id>
+   ```
+
+   To narrow the role assignment to the two Key Vault roles, add an
+   [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview)
+   to it. If you will not run Bicep from the pipeline, skip the first command and deploy Bicep yourself in step 6.
+5. **Production GitHub App.** Follow step 1 of [GitHub sign-in in Azure](#github-sign-in-in-azure-chunk-g7). The
+   callback URL is known before anything is deployed: **`https://<web-app-name>.azurewebsites.net/api/auth/github/callback`**
+   (also printed as the `gitHubCallbackUrl` output). Note the **Client ID** (not a secret); keep the client secret and
+   the `.pem` file for step 6.
+6. **Create the resources, then add the two secrets.**
+   1. Create the pipeline: *Pipelines, New pipeline, GitHub, this repository, Existing Azure Pipelines YAML file,
+      `/azure-pipelines.yml`*. Edit `webAppName` in the file (it becomes the public host name and must be unique in
+      Azure; 40 characters at most, lowercase letters, digits and hyphens). Then define these **pipeline variables**
+      (they are names and IDs, not secrets), or put them in a variable group (*Pipelines, Library*) and uncomment
+      the `- group:` line near the top of the file:
+
+      | Variable                    | Value                                                                              |
+      | --------------------------- | ---------------------------------------------------------------------------------- |
+      | `gitHubOrganization`        | the GitHub organization whose members may sign in                                  |
+      | `gitHubClientId`            | the production GitHub App's client ID (step 5)                                     |
+      | `sqlAdminObjectId`          | the group's object ID (step 2)                                                     |
+      | `sqlAdminLogin`             | the group's display name (step 2)                                                  |
+      | `vaultOfficerObjectId`      | optional: your own user object ID (`az ad signed-in-user show --query id`), so you may store the secrets |
+
+      Authorize the pipeline to use the service connection when it asks.
+   2. Run it with **Bicep = `deploy`** and **Deploy the application = off** (the very first run only; Production
+      refuses to start until the secrets exist, so do not deploy the app yet). The Infrastructure stage prints the
+      vault name and the callback URL. (Prefer to run Bicep from your own shell? Set `WEB_APP_NAME`,
+      `GITHUB_ORGANIZATION`, `GITHUB_CLIENT_ID`, `SQL_ADMIN_OBJECT_ID`, `SQL_ADMIN_LOGIN` and optionally
+      `VAULT_OFFICER_OBJECT_ID`, then `az deployment group create --resource-group rg-planning-poker --parameters infra/main.bicepparam`.)
+   3. Store the two secrets exactly as in step 2 of [GitHub sign-in in Azure](#github-sign-in-in-azure-chunk-g7), with
+      the vault name from the output: `github-private-key` and `github-client-secret`. You need *Key Vault Secrets
+      Officer* on the vault (step 6.1's `vaultOfficerObjectId` gave it to you, otherwise assign it).
+7. **Create the web app's database user, once, as yourself.** `CREATE USER ... FROM EXTERNAL PROVIDER` has to look the
+   identity up in Entra ID. When a *person* who is the SQL administrator runs it, that just works; when a *service
+   principal* (the pipeline) runs it, Azure SQL needs its own permission to read Entra ID first
+   ([why](https://learn.microsoft.com/azure/azure-sql/database/authentication-aad-service-principal)). So run it once
+   from your machine, as a member of the admin group:
+
+   ```powershell
+   az login
+   # your machine needs a firewall opening ("allow Azure services" does not cover it); remove it afterwards
+   az sql server firewall-rule create --resource-group rg-planning-poker --server sql-<web-app-name> --name my-ip --start-ip-address <your-ip> --end-ip-address <your-ip>
+   dotnet run infra/grant-sql-access.cs -- sql-<web-app-name>.database.windows.net planningpoker <web-app-name>
+   az sql server firewall-rule delete --resource-group rg-planning-poker --server sql-<web-app-name> --name my-ip
+   ```
+
+   The database does not have to be migrated first. (A first run can fail with "could not connect" for a few minutes
+   after the firewall rule is created; the script retries.) The same statements work in the portal's Query editor:
+   `CREATE USER [<web-app-name>] FROM EXTERNAL PROVIDER; ALTER ROLE db_datareader ADD MEMBER [<web-app-name>]; ALTER ROLE db_datawriter ADD MEMBER [<web-app-name>];`
+
+   *To let the pipeline do this too:* the SQL server has its own system-assigned identity (output
+   `sqlServerPrincipalId`); a Privileged Role Administrator can add it to the *Directory Readers* role or give it the
+   Microsoft Graph `Application.Read.All` permission. That is not needed for day-to-day deploys, only if you delete
+   and recreate the web app (a new identity needs a new database user: drop the old user first with
+   `DROP USER [<web-app-name>]`).
+8. **Deploy.** Run the pipeline again with the defaults (Bicep = `skip`, Deploy the application = on). The Deploy
+   stage runs in the `production` environment (created on first use; add an approval under *Pipelines,
+   Environments, production, Approvals and checks* if you want one). It applies the migrations, runs the grant
+   script (a no-op now), deploys the zip, and waits for `/api/health/ready` to answer `200`. Then do the checks in
+   step 4 of [GitHub sign-in in Azure](#github-sign-in-in-azure-chunk-g7).
+
+From then on every push to `main` builds, tests and deploys; pull requests only build and test. Change `infraMode` to
+`whatIf` to preview infrastructure changes and to `deploy` to apply them; the Deploy stage is skipped for `whatIf`.
+
+### If something fails
+
+| Symptom                                                                    | Likely cause and fix                                                                                                                  |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Bicep: `AuthorizationFailed` on `roleAssignments/write`                    | The identity has Contributor only. Do step 4's first command.                                                                          |
+| Bicep: Entra admin errors                                                  | `sqlAdminObjectId` must be a real group or user object ID in this tenant, and `sqlAdminPrincipalType` must match it.                  |
+| Bicep: Key Vault name unavailable                                          | A deleted vault with purge protection still holds the name for its retention period. Set `keyVaultName`, or wait.                      |
+| Migrations: `Login failed for user '<token-identified principal>'`         | The pipeline's service principal is not in the SQL admin group yet (step 4), or the change has not propagated (wait a few minutes).    |
+| Migrations: cannot connect, firewall                                       | The server must allow Azure services (the template does). A network-restricted server would need a rule for the agent's address.       |
+| Grant step: could not create the database user                             | Step 7 was not done, and the pipeline's identity cannot read Entra ID. Run it once yourself.                                           |
+| Health check never answers 200                                             | Missing Key Vault secrets, the database user is missing, or a setting is wrong. `az webapp log tail --resource-group rg-planning-poker --name <web-app-name>`; the startup log names the setting, never its value. After adding secrets, `az webapp restart`. |
+| Deploy: 401 or 403 from the deployment endpoint                            | The service connection's identity needs Contributor on the web app's resource group.                                                   |
+
+### Tearing it down
+
+```powershell
+az group delete --name rg-planning-poker --yes --no-wait
+```
+
+This deletes the web app, the plan, the SQL server and database (and with them every room and result: take a backup
+first if you want one), the Key Vault and the workspace. What remains: the **Key Vault name** is held for its soft
+delete period (7 days by default; with purge protection on, it cannot be purged early), and, outside the resource
+group, the Entra group, the service connection and its app registration, and the production GitHub App (delete them in
+their own consoles). To remove only the monitoring, redeploy with `enableMonitoring = false` and delete the workspace.
+
 ## Layout
 
 ```text
 docs/plan.md                        design and chunk plan
+infra/                              Bicep for the Azure resources (main.bicep, main.bicepparam), grant-sql-access.cs
+azure-pipelines.yml                 Azure Pipelines: build, test, migrate, deploy (Microsoft-hosted agent)
+scripts/                            validate-infra.sh (Bicep check), scan-secrets.sh (public-repo scan)
 global.json                         pins the .NET SDK
 Directory.Build.props               warnings-as-errors, nullable, analyzers (all .NET projects)
 Directory.Packages.props            central NuGet package versions
@@ -1076,7 +1285,7 @@ web/e2e, web/playwright.config.ts   Playwright browser tests
 
 ## Continuous integration
 
-**CI is pending.** The GitHub Actions workflow is written but is **not in this repository**, because the token
+**CI on GitHub is pending.** `azure-pipelines.yml` (see [Deploy with Bicep and Azure Pipelines](#deploy-with-bicep-and-azure-pipelines)) builds and tests every pull request and push to `main` in Azure DevOps. The GitHub Actions workflow is written but is **not in this repository**, because the token
 used to push here lacks the `workflow` scope, and a workflow file cannot be pushed without it. It runs three
 jobs: .NET (restore, build with warnings as errors, `dotnet format --verify-no-changes`, tests), Angular (lint
 with no warnings, Prettier, Vitest, production build), and the Playwright suite against a SQL Server service
