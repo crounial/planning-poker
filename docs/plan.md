@@ -2,10 +2,11 @@
 
 **Repo:** [crounial/planning-poker](https://github.com/crounial/planning-poker) (private, default branch `main`)  
 **Audience:** crowndog (Windows, America/Chicago)  
-**Status:** Planning only. No application code in this change. Approval requested before implementation starts.  
-**Versions and prices checked:** 3 December 2026, America/Chicago.
+**Status:** Planning only. No application code in this change. Approval requested on the remaining open decisions before implementation starts.  
+**Versions and prices checked:** 3 December 2026, America/Chicago.  
+**Decided by crowndog:** .NET 10 LTS, and Azure SQL Database (not the previously proposed alternative).
 
-This document is the design and a chunked implementation plan for a planning poker web app for Agile teams. The stack is the current stable Angular front end, current stable ASP.NET Core back end, and a database that stores sessions and estimate results.
+This document is the design and a chunked implementation plan for a planning poker web app for Agile teams. The stack is the current stable Angular front end, current .NET 10 LTS ASP.NET Core back end, and Azure SQL Database for sessions and estimate results.
 
 ---
 
@@ -13,7 +14,7 @@ This document is the design and a chunked implementation plan for a planning pok
 
 Inspected on 3 December 2026 with `gh` (authenticated as crounial). The Cursor GitHub connector cannot see this private repository, so the tree, README, and issues were read with `gh` and a local clone at `/workspace/planning-poker`.
 
-`main` has a single commit, `e084d762188df7b78efe34c7c78141c47b1edbb4` (“Initial commit”, authored by crounial). The only file is a short `README.md`. There is no application code, no workflow, and no issues or pull requests. The repo is effectively empty aside from the README.
+`main` started as a single commit with only a short `README.md` (no application code, workflow, issues, or pull requests). This plan file is the only other document in the repo.
 
 Working rules for later implementation (already agreed):
 
@@ -28,27 +29,23 @@ Working rules for later implementation (already agreed):
 
 ## 2. Verified current stable versions
 
-Figures below are the latest *stable* releases as of 3 December 2026, taken from official registries and release metadata.
+Figures below were re-checked on 3 December 2026 from official registries and release metadata. Pins follow crowndog’s choice of .NET 10 LTS and the matching EF Core 10 line.
 
-| Piece | Latest stable | Support | Source |
+| Piece | Latest matching stable | Support | Source |
 | --- | --- | --- | --- |
 | Angular (`@angular/core`) | **22.3.2** (published 1 December 2026, 22:08 UTC) | Active until about June 2027, LTS until about June 2028 | [npm `@angular/core@22.3.2`](https://registry.npmjs.org/@angular/core/latest), [angular.dev releases](https://angular.dev/reference/releases) |
 | Angular CLI | **22.3.0** (latest `latest` tag; CLI patch can lag core by a patch) | Same major as core | [npm `@angular/cli`](https://registry.npmjs.org/@angular/cli/latest) |
 | Node.js (required by Angular 22) | Engines: Node 22.22.3+, 24.15.0+, or 26+ | Use current Active LTS | `@angular/core@22.3.2` `engines.node` on npm |
 | Node.js LTS to install | **26.14.0** (codename Lithium, released 30 November 2026) | Active LTS | [nodejs.org dist index](https://nodejs.org/dist/index.json), [Node.js releases](https://nodejs.org/en/about/previous-releases) |
-| .NET / ASP.NET Core (latest stable) | **11.0.0** runtime, **SDK 11.0.100**, released 10 November 2026 | **STS**, support phase `active`, EOL **14 November 2028** | [releases-index.json](https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json), [11.0/releases.json](https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json) |
-| .NET LTS alternative | **10.0.15** runtime, **SDK 10.0.404**, released 10 November 2026 | **LTS**, support phase `active`, EOL **14 November 2028** | Same [releases-index.json](https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json) |
-| EF Core + SQL Server + SQLite providers | **11.0.0** | Ships with .NET 11 | [NuGet Microsoft.EntityFrameworkCore](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore/11.0.0), [SqlServer](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.SqlServer/11.0.0), [Sqlite](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Sqlite/11.0.0) |
-| Npgsql EF Core (PostgreSQL) | **11.0.0** (released 20 November 2026) | Targets EF Core 11 / .NET 11 | [NuGet Npgsql.EntityFrameworkCore.PostgreSQL](https://www.nuget.org/packages/Npgsql.EntityFrameworkCore.PostgreSQL/11.0.0), [11.0 release notes](https://www.npgsql.org/efcore/release-notes/11.0.html) |
-| PostgreSQL (upstream current) | **19.0**, released 19 November 2026, current major, EOL 19 November 2031 | Use 19 locally; confirm Azure’s offered major at deploy time | [postgresql.org versions.json](https://www.postgresql.org/versions.json), [PostgreSQL 19 release](https://www.postgresql.org/about/news/postgresql-19-released-3449/) |
+| .NET / ASP.NET Core (chosen LTS) | **10.0.15** runtime, **SDK 10.0.404**, released 10 November 2026 | **LTS**, support phase `active`, EOL **14 November 2028** | [releases-index.json](https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json), [10.0/releases.json](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json), [10.0.15 notes](https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.15/10.0.15.md) |
+| EF Core + SQL Server provider | **10.0.15** (`Microsoft.EntityFrameworkCore`, `Microsoft.EntityFrameworkCore.SqlServer`) | Matches .NET 10.0.15 | [NuGet EF Core 10.0.15](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore/10.0.15), [SqlServer 10.0.15](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.SqlServer/10.0.15) |
+| SQL Server container (local Docker) | **2025 CU11** on Ubuntu 24.04: `mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04`. The `2025-latest` and `latest` tags pointed at the same digest as of 12 November 2026. | Current official image family (SQL Server 2025 / 17.x) | [MCR tags](https://mcr.microsoft.com/product/mssql/server/tags), [tag list API](https://mcr.microsoft.com/v2/mssql/server/tags/list), [Deploy SQL Server Linux containers](https://learn.microsoft.com/en-us/sql/linux/containers/deploy?view=sql-server-ver17) |
+| ASP.NET SignalR client / test host | **10.0.15** (`Microsoft.AspNetCore.SignalR.Client`, `Microsoft.AspNetCore.Mvc.Testing`) | Matches ASP.NET Core 10 | [NuGet SignalR.Client 10.0.15](https://www.nuget.org/packages/Microsoft.AspNetCore.SignalR.Client/10.0.15), [Mvc.Testing 10.0.15](https://www.nuget.org/packages/Microsoft.AspNetCore.Mvc.Testing/10.0.15) |
 | xUnit v3 | **4.0.3** (`xunit.v3`), runner **4.0.1**, `Microsoft.NET.Test.Sdk` **18.12.0** | Current xUnit line for new .NET work | [NuGet xunit.v3](https://www.nuget.org/packages/xunit.v3/4.0.3) |
-| Testcontainers .NET | **4.17.0** (`Testcontainers`, `Testcontainers.PostgreSql`) | For API integration tests | [NuGet Testcontainers](https://www.nuget.org/packages/Testcontainers/4.17.0) |
+| Testcontainers .NET (MsSql) | **4.17.0** (`Testcontainers`, `Testcontainers.MsSql`) | For API integration tests against SQL Server | [NuGet Testcontainers.MsSql](https://www.nuget.org/packages/Testcontainers.MsSql/4.17.0) |
 | Playwright (e2e) | **1.65.2** (npm `playwright` and NuGet `Microsoft.Playwright`) | Browser e2e | [npm playwright](https://www.npmjs.com/package/playwright), [NuGet Microsoft.Playwright](https://www.nuget.org/packages/Microsoft.Playwright/1.65.2) |
-| SignalR client (tests / TS) | **11.0.0** (`Microsoft.AspNetCore.SignalR.Client`); `@microsoft/signalr` to match at install time | Built into ASP.NET Core 11 | [NuGet SignalR.Client](https://www.nuget.org/packages/Microsoft.AspNetCore.SignalR.Client/11.0.0) |
 
-**Recommended pins for this project:** Angular 22.3.2, Angular CLI 22.3.0 (then align packages to 22.3.2), Node.js 26.14.0, .NET SDK 11.0.100 / ASP.NET Core 11.0.0 (STS), EF Core 11.0.0 with `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, PostgreSQL 19.0 in local Docker.
-
-.NET 10.0 is the current LTS, but 11.0 STS and 10.0 LTS share the same published EOL date (14 November 2028). Latest stable is therefore 11.0, with no shorter calendar support window than 10.0.
+**Recommended pins for this project:** Angular 22.3.2, Angular CLI 22.3.0 (then align packages to 22.3.2), Node.js 26.14.0, .NET SDK **10.0.404** / ASP.NET Core **10.0.15** (LTS), EF Core **10.0.15** with `Microsoft.EntityFrameworkCore.SqlServer` **10.0.15**, and SQL Server **2025 CU11** in local Docker (`2025-CU11-ubuntu-24.04`, or `2025-latest` for day-to-day dev).
 
 ---
 
@@ -105,22 +102,22 @@ planning-poker/
   docs/plan.md
   Directory.Build.props          # TreatWarningsAsErrors, nullable, analysis
   .editorconfig
-  global.json                    # pin SDK 11.0.100
+  global.json                    # pin SDK 10.0.404
   PlanningPoker.sln
-  docker-compose.yml             # PostgreSQL for local dev
+  docker-compose.yml             # SQL Server 2025 for local dev
   src/
-    PlanningPoker.Api/           # ASP.NET Core 11: REST, SignalR, hosts the SPA
+    PlanningPoker.Api/           # ASP.NET Core 10: REST, SignalR, hosts the SPA
     PlanningPoker.Domain/        # entities, enums, vote math (no I/O)
     PlanningPoker.Infrastructure/# DbContext, migrations, repositories
   tests/
     PlanningPoker.Domain.Tests/
-    PlanningPoker.Api.Tests/     # WebApplicationFactory + Testcontainers
+    PlanningPoker.Api.Tests/     # WebApplicationFactory + Testcontainers.MsSql
   web/                           # Angular 22 app (CLI project)
   e2e/                           # Playwright
   .github/workflows/ci.yml
 ```
 
-Connection strings and secrets live in .NET user secrets (dev), environment variables or a Key Vault reference (prod), and a gitignored `.env` for Compose. `appsettings.json` may contain only non-secret defaults.
+Connection strings and the SQL Server `sa` password live in .NET user secrets (dev), environment variables or a Key Vault reference (prod), and a gitignored `.env` for Compose. `appsettings.json` may contain only non-secret defaults. Use `MSSQL_SA_PASSWORD` (not the deprecated `SA_PASSWORD`) in Compose.
 
 Suggested HTTP and hub surface (names can move slightly during implementation):
 
@@ -134,7 +131,7 @@ Suggested HTTP and hub surface (names can move slightly during implementation):
 
 ## 6. Data model
 
-Logical model (PostgreSQL, UUID primary keys, UTC timestamps):
+Logical model (Azure SQL Database / SQL Server, `uniqueidentifier` primary keys, UTC timestamps):
 
 ```text
 Room
@@ -161,7 +158,7 @@ Vote
   unique (StoryId, ParticipantId, Round)
 ```
 
-Facilitator authority in v1 is a high-entropy **facilitator token** issued at room creation, stored in an HTTP-only secure cookie (and shown once so it can be saved). Participants get a participant token in the same way. Tokens are hashed at rest. This is not a user account.
+`CustomDeckJson` can be `nvarchar` and mapped with EF Core’s SQL Server JSON support. Facilitator authority in v1 is a high-entropy **facilitator token** issued at room creation, stored in an HTTP-only secure cookie (and shown once so it can be saved). Participants get a participant token in the same way. Tokens are hashed at rest. This is not a user account.
 
 Vote values stay on the server when hidden; clients only receive “voted / not voted” until reveal.
 
@@ -169,20 +166,22 @@ Vote values stay on the server when hidden; clients only receive “voted / not 
 
 ## 7. Database and EF Core comparison
 
-All three official providers are at **11.0.0** and will work with this model. The choice is about local dev, production hosting, and test fidelity.
+Crowndog decided on **Azure SQL Database** in production, with the **EF Core SQL Server** provider. The table below is the comparison of alternatives that led here; only the SQL Server column is the plan to implement.
 
-| | **PostgreSQL** + `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0 | **SQL Server / Azure SQL** + `Microsoft.EntityFrameworkCore.SqlServer` 11.0.0 | **SQLite** + `Microsoft.EntityFrameworkCore.Sqlite` 11.0.0 |
+| | **SQL Server / Azure SQL** + `Microsoft.EntityFrameworkCore.SqlServer` 10.0.15 | PostgreSQL + Npgsql EF Core (alternative considered) | SQLite + `Microsoft.EntityFrameworkCore.Sqlite` (alternative considered) |
 | --- | --- | --- | --- |
-| Local dev | Official `postgres` container via Docker Desktop on Windows | SQL Server container or LocalDB; heavier | File on disk, zero services |
-| Production | Azure Database for PostgreSQL Flexible Server | Azure SQL Database | Not recommended as the production store (concurrency, types, backup story) |
-| Tests | Testcontainers.PostgreSql — same engine as prod | Testcontainers SQL Server — slower images | Very fast, but type and concurrency differences leak into tests |
-| Fit | Open, cheap enough at small size, excellent Docker story, first-class EF provider | Natural if the rest of the estate is already SQL Server | Excellent for throwaway spikes, weak as the only database |
+| Local dev | Official `mcr.microsoft.com/mssql/server` container via Docker Desktop, or SQL Server Express LocalDB on Windows | Official engine container via Docker Desktop | File on disk, zero services |
+| Production | **Azure SQL Database** (chosen) | Azure Database for PostgreSQL Flexible Server | Not recommended as the production store (concurrency, types, backup story) |
+| Tests | **Testcontainers.MsSql** — same engine family as prod | Testcontainers for that engine | Very fast, but type and concurrency differences leak into tests |
+| Fit | Matches a Microsoft-centric stack, first-party EF provider, LocalDB option on Windows | Excellent Docker story and usually inexpensive at small size | Excellent for throwaway spikes, weak as the only database |
 
-**Recommendation:** PostgreSQL for development and production, with EF Core migrations. Locally, Docker Compose runs PostgreSQL 19.0. In CI and API tests, Testcontainers starts PostgreSQL so tests hit the same provider. Do not use a SQLite “dev mode” that production never runs.
+**Plan:** Azure SQL Database for production, EF Core 10.0.15 migrations, and SQL Server for every environment that runs the app or its tests.
 
-Pin the production Azure PostgreSQL major to whatever Flexible Server offers at deploy time if 19 is not yet an option there; the Npgsql 11 provider assumes at least PostgreSQL 16 by default, so 16–19 are all fine.
+- **Local Windows:** prefer Docker Compose with `mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04` (Developer/Evaluation edition via `MSSQL_PID`, EULA accepted through an environment variable, password only in user secrets / gitignored `.env`). SQL Server Express LocalDB is an acceptable Windows-only convenience if Docker is not running; tests and CI still use Testcontainers so they do not depend on LocalDB.
+- **Tests and CI:** `Testcontainers.MsSql` 4.17.0. Accept the container EULA in test setup as the Testcontainers MsSql API requires. Do not use a SQLite “dev mode” that production never runs.
+- **Production:** Azure SQL Database. Starting SKU recommendation is in section 9.
 
-Secrets: `dotnet user-secrets` on the API project for Windows dev; environment variables (or Key Vault) in Azure. Never commit a connection string.
+Secrets: `dotnet user-secrets` on the API project for Windows dev; environment variables (or Key Vault) in Azure. Never commit a connection string or `sa` password.
 
 ---
 
@@ -200,34 +199,39 @@ Secrets: `dotnet user-secrets` on the API project for Windows dev; environment v
 
 ## 9. Hosting and monthly cost estimates
 
-All dollar figures are **estimates**, pay-as-you-go list prices in **USD**, **East US**, excluding tax, reservations, and discounts, checked 3 December 2026. Compute months are shown as **hourly rate × 730**. Region, currency, and Microsoft’s list prices change; confirm in the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/) and the official pages linked below before buying anything. A Central US region would be closer to America/Chicago and may differ slightly in price.
+All dollar figures are **estimates**, pay-as-you-go list prices in **USD**, **East US**, excluding tax, reservations, and discounts, checked 3 December 2026. Compute months for hourly meters are **hourly rate × 730**; daily DTU meters are shown as **rate × 30**. Region, currency, and Microsoft’s list prices change; confirm in the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/) and the official pages linked below before buying anything. A Central US region would be closer to America/Chicago and may differ slightly in price.
 
-Sources: [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) (queried 3 December 2026), plus the official pricing pages.
+Sources: [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) (queried 3 December 2026), plus the official pricing and free-tier pages.
 
 | Service (East US) | Official meter (Retail API) | Estimate |
 | --- | --- | --- |
 | **Azure App Service Linux Basic B1** (1 vCPU, 1.75 GB, always on) | product `Azure App Service Basic Plan - Linux`, sku `B1`, **$0.017/hour** | **~$12.41/month** per instance |
 | App Service Windows B1 (same size; avoid unless needed) | `Azure App Service Basic Plan`, sku `B1`, $0.075/hour | ~$54.75/month |
-| **Azure Database for PostgreSQL Flexible Server Burstable B1MS** (1 vCore, 2 GiB) | product `Azure Database for PostgreSQL Flexible Server Burstable BS Series Compute`, sku `B1MS`, **$0.017/hour** | **~$12.41/month** compute only |
-| PostgreSQL storage, backup, IOPS, HA | billed separately | See [Flexible Server pricing](https://azure.microsoft.com/en-us/pricing/details/postgresql/flexible-server/). A small provisioned disk is typically a few dollars per month; HA roughly doubles compute. |
-| Azure SQL Database **Basic** (alternative) | `SQL Database Single Basic`, sku `B`, **$0.161/day** | **~$4.83–$4.90/month** |
-| Azure SQL Database **S0** (alternative) | `SQL Database Single Standard`, sku `S0`, **$0.4839/day** | **~$14.52/month** |
-| **Azure Container Apps** Consumption | active vCPU **$0.000024/s**, idle vCPU **$0.000003/s**, memory **$0.000003/GiB-s**, requests **$0.40/million**; monthly free grant 180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests | Idle-only always-on can be several dollars; a replica that stays “active” because of SignalR can land around the mid-tens of dollars. Official: [Container Apps pricing](https://azure.microsoft.com/en-us/pricing/details/container-apps/), [billing docs](https://learn.microsoft.com/en-us/azure/container-apps/billing) |
+| **Azure SQL Database Basic** (DTU, recommended paid starter) | `SQL Database Single Basic`, sku `B`, meter `B DTU`, **$0.161/day** | **~$4.83/month** (× 30 days) or **~$4.90** (365/12) |
+| Azure SQL Database **S0** (DTU, more headroom) | `SQL Database Single Standard`, sku `S0`, **$0.4839/day** | **~$14.52/month** (× 30 days) |
+| Azure SQL Database **General Purpose serverless**, Standard-series (Gen5) | product `SQL Database General Purpose - Serverless - Compute Gen5`, sku `1 vCore`, **$0.521758 per vCore-hour** (billed per second) | About **$190/month** if a 0.5 vCore minimum ran 730 hours without pausing; far less if the database auto-pauses. Storage is extra. See [serverless billing](https://learn.microsoft.com/en-us/azure/azure-sql/database/serverless-tier-billing?view=azuresql). |
+| **Azure SQL Database free offer** (still current) | Official docs, not a paid meter: 100,000 vCore seconds, 32 GB data, and 32 GB backup per database per month, up to 10 General Purpose serverless databases per subscription, for the lifetime of the subscription | **$0** within the monthly allowance. No SLA. Auto-pauses after 15 minutes of inactivity. Overages depend on the “pause until next month” vs “continue with charges” setting. | 
 | Azure SignalR Service Standard | **$1.61/day** per unit + $1/million messages | **~$48/month** — skip for v1 |
 | Azure SignalR Service Free unit | $0/day | Fine later if a backplane is needed at very small scale |
 | App Service **Free F1** | $0, 60 CPU minutes/day, no SLA | Dev experiments only, not production and a poor SignalR host |
 
+The Azure SQL Database free offer is documented as still available as of the Learn pages last updated in 2026:
+
+- [Deploy Azure SQL Database for free](https://learn.microsoft.com/en-us/azure/azure-sql/database/free-offer?view=azuresql) / [free tier](https://learn.microsoft.com/en-us/azure/azure-sql/database/free-tier?view=azuresql)
+- [Free offer FAQ](https://learn.microsoft.com/en-us/azure/azure-sql/database/free-offer-faq?view=azuresql)
+
+It is the same General Purpose serverless infrastructure, but Microsoft recommends it primarily for development and proof-of-concept: there is no SLA, you cannot convert an existing paid database into the free offer, and a 15-minute idle auto-pause (plus a monthly vCore-second cap) can interrupt a live planning-poker room if the app or a tool keeps a connection open, or if the allowance is exhausted. An always-on App Service with a connection pool can prevent auto-pause and burn the free compute quickly (100,000 vCore seconds is only about 27.8 vCore-hours). Use the free offer for early cloud experiments if crowndog wants a $0 database; do not treat it as the production SLA host.
+
 Official pricing pages:
 
 - [App Service on Linux](https://azure.microsoft.com/en-us/pricing/details/app-service/linux/)
-- [Azure Database for PostgreSQL Flexible Server](https://azure.microsoft.com/en-us/pricing/details/postgresql/flexible-server/)
 - [Azure SQL Database](https://azure.microsoft.com/en-us/pricing/details/azure-sql-database/)
-- [Azure Container Apps](https://azure.microsoft.com/en-us/pricing/details/container-apps/)
+- [Azure Container Apps](https://azure.microsoft.com/en-us/pricing/details/container-apps/) (alternative compute, not the default)
 - [Azure SignalR Service](https://azure.microsoft.com/en-us/pricing/details/signalr-service/)
 
-**Recommended v1 host:** one **Linux App Service B1** (always-on, simple WebSockets, predictable bill) serving the API + Angular, plus **PostgreSQL Flexible Server B1MS** (no HA at first). **Estimate: about $25/month** for compute + database compute in East US, plus storage, backup, and any egress beyond the usual included allowance. That is enough for personal use and small Agile teams.
+**Recommended v1 host:** one **Linux App Service B1** (always-on, simple WebSockets, predictable bill) serving the API + Angular, plus **Azure SQL Database Basic**. **Estimate: about $17/month** in East US ($12.41 compute + $4.83 database), plus any backup or egress beyond the usual included allowance. That is enough for personal use and small Agile teams.
 
-Container Apps is a good later option if traffic is spiky, but SignalR wants at least one warm replica, so it does not automatically go to zero. Other clouds (a small Linux VM, Fly.io, Render, and so on) can be cheaper; they are not the default here because the stack is .NET + Azure-friendly, and those prices were not used as the basis of this estimate.
+If Basic feels tight, step up to **S0** (~$12.41 + $14.52 ≈ **$27/month**). General Purpose serverless is a poor default for this always-on SignalR app: if it does not pause, a 0.5 vCore minimum is around **$190/month** in compute alone at the East US list rate above — much more than Basic or S0. Other clouds can be cheaper; they are not the default here because the stack is .NET and Azure SQL.
 
 GitHub Actions minutes for this private repo are likely to stay inside the included GitHub plan; confirm against [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) if usage grows.
 
@@ -238,7 +242,7 @@ GitHub Actions minutes for this private repo are likely to stay inside the inclu
 ### Tests
 
 - **Domain (xUnit v3):** deck rules, reveal math (average, median, consensus), round/re-vote invariants, join-code generation.
-- **API (xUnit v3 + `Microsoft.AspNetCore.Mvc.Testing` 11.0.0 + Testcontainers PostgreSQL 4.17.0):** create/join room, authorization of facilitator vs voter vs observer, vote hide/reveal, persistence, SignalR broadcast with `Microsoft.AspNetCore.SignalR.Client`.
+- **API (xUnit v3 + `Microsoft.AspNetCore.Mvc.Testing` 10.0.15 + Testcontainers.MsSql 4.17.0):** create/join room, authorization of facilitator vs voter vs observer, vote hide/reveal, persistence, SignalR broadcast with `Microsoft.AspNetCore.SignalR.Client` 10.0.15. Tests start an official SQL Server container; accept the image EULA in code, never in source control as a password.
 - **Angular unit tests:** the **default runner for new Angular 22 CLI projects is Vitest** (with jsdom). Official guide: [angular.dev unit testing](https://angular.dev/guide/testing). Test components and services for join, board state, and the SignalR wrapper. Karma remains supported but should not be chosen for a new app.
 - **e2e (Playwright 1.65.2):** one happy path as soon as the vertical slice exists — create room, join in a second browser, vote, reveal, see stats. Expand coverage as chunks land.
 
@@ -255,9 +259,9 @@ Each chunk that ships behavior also ships tests for that behavior. CI must be gr
 
 On every push to `main` (and any future branch):
 
-1. `actions/setup-dotnet` with SDK 11.0.100 (from `global.json`).
+1. `actions/setup-dotnet` with SDK **10.0.404** (from `global.json`).
 2. `actions/setup-node` with Node 26, cache npm.
-3. Restore, build, `dotnet format --verify-no-changes`, `dotnet test`.
+3. Restore, build, `dotnet format --verify-no-changes`, `dotnet test` (Docker is available on `ubuntu-latest` for Testcontainers).
 4. `npm ci`, `ng lint`, `ng test` in non-watch / CI mode.
 5. Playwright e2e once that project exists (install browsers in the job).
 
@@ -269,13 +273,12 @@ Run CI on `ubuntu-latest`. No secrets in logs. No deploy job until crowndog asks
 
 On the Windows machine (user `blake`):
 
-1. Git, **.NET SDK 11.0.100**, **Node.js 26.14.0 LTS**, Docker Desktop (for PostgreSQL and Testcontainers).
-2. IDE: Visual Studio 2026 or VS Code with the C# and Angular extensions.
-3. Clone `crounial/planning-poker`, checkout `main`.
-4. `docker compose up -d` for PostgreSQL. Set the API connection string with `dotnet user-secrets`.
-5. `dotnet watch run` on the API (https://localhost:7xxx) and `ng serve` in `web/` with a proxy to the API.
-6. Apply EF migrations on startup in Development, or via `dotnet ef database update`.
-7. Tests: `dotnet test`, `ng test`, `npx playwright test` from the repo root.
+1. Git, **.NET SDK 10.0.404**, **Node.js 26.14.0 LTS**, and Docker Desktop (for the SQL Server container and Testcontainers). Visual Studio 2026 or VS Code with the C# and Angular extensions. SQL Server Express LocalDB is optional if you already have Visual Studio / SQL Server Express and want to skip Docker for interactive work only.
+2. Clone `crounial/planning-poker`, checkout `main`.
+3. `docker compose up -d` for SQL Server 2025 CU11. Set the API connection string and `sa` password with `dotnet user-secrets` (and a gitignored `.env` for Compose). Do not put passwords in `appsettings.json` or the repo.
+4. `dotnet watch run` on the API (https://localhost:7xxx) and `ng serve` in `web/` with a proxy to the API.
+5. Apply EF migrations on startup in Development, or via `dotnet ef database update`.
+6. Tests: `dotnet test` (starts Testcontainers MsSql; Docker must be running), `ng test`, `npx playwright test` from the repo root.
 
 The agent box will not run a public host or a tunnel. Local URLs stay on the Windows machine.
 
@@ -285,7 +288,7 @@ The agent box will not run a public host or a tunnel. Local URLs stay on the Win
 
 The first slice that is a real planning poker app, not just scaffolding, is this:
 
-> A facilitator creates a room in the browser and gets a join code. A second person joins with only a display name. Both appear in the room in real time. They estimate one ad-hoc story with the Fibonacci deck; votes stay hidden until the facilitator reveals; the board then shows each vote plus average and consensus. The room and the result are stored in PostgreSQL and survive a refresh.
+> A facilitator creates a room in the browser and gets a join code. A second person joins with only a display name. Both appear in the room in real time. They estimate one ad-hoc story with the Fibonacci deck; votes stay hidden until the facilitator reveals; the board then shows each vote plus average and consensus. The room and the result are stored in SQL Server / Azure SQL and survive a refresh.
 
 That slice is the end of **chunk 6** below. Everything before it exists to make that path real, tested, and CI-clean. Features after chunk 6 (roles beyond creator/voter, other decks, story lists, timer, history UI, export) layer onto this loop.
 
@@ -297,15 +300,15 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 
 ### Chunk 1 — Repo foundation
 
-- **Scope:** `global.json`, `Directory.Build.props`, `.editorconfig`, solution, empty API + domain + infrastructure + test projects on .NET 11, Angular 22 app in `web/` (CLI defaults, ESLint, Vitest), `.gitignore`, CI workflow that builds and runs the scaffold tests, Compose file stub.
+- **Scope:** `global.json` (SDK 10.0.404), `Directory.Build.props`, `.editorconfig`, solution, empty API + domain + infrastructure + test projects on .NET 10, Angular 22 app in `web/` (CLI defaults, ESLint, Vitest), `.gitignore`, CI workflow that builds and runs the scaffold tests, Compose file stub for SQL Server 2025.
 - **Deliverables:** `dotnet build` and `ng test` / `ng lint` clean with warnings as errors; CI green; README updated with how to run locally (still no product features).
 - **Tests:** default xUnit and Vitest scaffolds passing in CI.
 
 ### Chunk 2 — Data model and EF Core
 
-- **Scope:** entities from section 6, `PlanningPokerDbContext`, Npgsql 11, first migration, Compose PostgreSQL 19, user-secrets documented, not committed.
-- **Deliverables:** a migrated local database; no connection strings in git.
-- **Tests:** Testcontainers integration test that applies migrations and round-trips a room + participant + story + vote.
+- **Scope:** entities from section 6, `PlanningPokerDbContext`, `Microsoft.EntityFrameworkCore.SqlServer` 10.0.15, first migration, Compose SQL Server 2025 CU11, user-secrets documented, not committed.
+- **Deliverables:** a migrated local database; no connection strings or `sa` passwords in git.
+- **Tests:** Testcontainers.MsSql integration test that applies migrations and round-trips a room + participant + story + vote.
 
 ### Chunk 3 — Rooms API (create and join)
 
@@ -363,7 +366,7 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 
 ### Chunk 12 — Hardening
 
-- **Scope:** accessibility pass (keyboard, names, contrast, live regions for reveal), empty and error states, production config (HTTPS, cookie flags, health checks, forwarding headers), structured logging without tokens, final README for Windows dev and a future Azure deploy.
+- **Scope:** accessibility pass (keyboard, names, contrast, live regions for reveal), empty and error states, production config (HTTPS, cookie flags, health checks, forwarding headers), structured logging without tokens, final README for Windows dev and a future Azure App Service + Azure SQL deploy.
 - **Deliverables:** a v1 the team can actually run; still no secrets in the repo.
 - **Tests:** any new guards covered; full CI including Playwright; lint and analyzers still clean.
 
@@ -373,15 +376,15 @@ Work these in order on `main` (fast-forward only). After each pushed chunk: a sh
 
 ## 14. Decisions for crowndog
 
-Please confirm or override these recommended defaults. Implementation should not start until this list is accepted (or amended).
+Decisions 1 and 3 are already decided by crowndog. Please confirm or override the remaining recommended defaults. Implementation should not start until the open items are accepted (or amended).
 
-1. **.NET line:** .NET **11.0.0 STS** (SDK 11.0.100), not 10.0 LTS — latest stable, and the published EOL date is the same (14 November 2028).
+1. **.NET line — decided by crowndog:** .NET **10.0.15 LTS** (SDK **10.0.404**), not the current STS line. Official EOL is 14 November 2028.
 2. **Front end:** **Angular 22.3.2** on **Node.js 26.14.0 LTS**, Vitest as the unit runner (CLI default).
-3. **Database:** **PostgreSQL** (local Docker 19.0, Azure Flexible Server in production, EF Core + Npgsql 11.0.0, Testcontainers in tests). Not SQL Server and not SQLite-as-prod.
+3. **Database — decided by crowndog:** **Azure SQL Database** in production, **EF Core SQL Server provider 10.0.15**, local **SQL Server 2025 CU11** in Docker (LocalDB allowed on Windows for interactive dev), tests via **Testcontainers.MsSql**.
 4. **Auth for v1:** **Anonymous display-name rooms** with a facilitator token and optional passphrase. Entra ID / Microsoft accounts later. Nullable `UserId` reserved on `Participant`.
 5. **Story import:** **Not in v1.** Manual story list only. No Jira or Azure DevOps integration until a later approval. CSV import only if requested as a small follow-up.
 6. **Real time:** **SignalR** in-process on a single app instance. No Azure SignalR Service in v1.
-7. **Hosting:** **Azure App Service Linux B1 + Azure Database for PostgreSQL Flexible Server B1MS**, estimated **about $25/month** plus storage/backup/egress (East US list prices, see section 9). No deploy until you ask.
+7. **Hosting:** **Azure App Service Linux B1 + Azure SQL Database Basic**, estimated **about $17/month** plus any extra backup/egress (East US list prices, see section 9). Use the official Azure SQL free offer only for early/dev cloud trials (no SLA, auto-pause and monthly caps). No deploy until you ask.
 8. **Timer expiry:** **Notify only**, do not auto-reveal.
 9. **Retention:** Room history kept **30 days** after close (or last activity), then eligible for deletion.
 10. **Process:** Implement **chunk by chunk on `main`**, tests and CI green, progress report after each fast-forward push, commits as crounial. No force-push, PRs, or tags unless you approve them.
