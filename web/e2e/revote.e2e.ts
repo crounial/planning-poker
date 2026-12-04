@@ -54,7 +54,7 @@ test('a re-vote starts a new round and keeps the first estimate off the board un
 
     await card(ada.page, '5').click();
     await card(grace.page, '8').click();
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.locator('.vote-card')).toHaveText(['5', '8']);
     await expect(grace.page.locator('.vote-card')).toHaveText(['5', '8']);
     await expect(ada.page.getByRole('button', { name: 'Re-vote' })).toBeVisible();
@@ -70,7 +70,7 @@ test('a re-vote starts a new round and keeps the first estimate off the board un
 
     await card(ada.page, '5').click();
     await card(grace.page, '5').click();
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.locator('.vote-card')).toHaveText(['5', '5']);
     await expect(ada.page.locator('.consensus-full')).toContainText('everyone chose 5');
     await expect(grace.page.locator('.consensus-full')).toContainText('everyone chose 5');

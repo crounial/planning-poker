@@ -1,0 +1,15 @@
+<dialog #dialog class="settings-dialog" aria-labelledby="settings-heading" (close)="closed()">
+  <div class="settings-head">
+    <h2 id="settings-heading">{{ isFacilitator() ? 'Settings' : 'Room history' }}</h2>
+    <button type="button" class="secondary" (click)="close()">Done</button>
+  </div>
+  @if (open()) {
+    <div class="settings-body">
+      @if (isFacilitator()) {
+        <app-deck-picker [snapshot]="snapshot()" />
+        <app-round-timer [snapshot]="snapshot()" />
+      }
+      <app-room-history [snapshot]="snapshot()" />
+    </div>
+  }
+</dialog>

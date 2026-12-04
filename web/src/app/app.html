@@ -1,7 +1,15 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header">
   <a routerLink="/" class="brand">Planning Poker</a>
-  <app-theme-toggle />
+  <div class="header-end">
+    @if (identity.you(); as you) {
+      <span class="who" [attr.title]="you.role">
+        <app-avatar [name]="you.displayName" />
+        <span class="who-name">{{ you.displayName }}</span>
+      </span>
+    }
+    <app-theme-toggle />
+  </div>
 </header>
 <main id="main" tabindex="-1">
   <router-outlet />

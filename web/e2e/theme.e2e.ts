@@ -123,9 +123,8 @@ for (const scheme of ['light', 'dark'] as const) {
 
       await card(ada.page, '5').click();
       await card(grace.page, '8').click();
-      await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+      await ada.page.getByRole('button', { name: 'Flip cards' }).click();
       await expect(ada.page.locator('.vote-card')).toHaveCount(2);
-      await ada.page.getByRole('button', { name: 'Start' }).click();
       await shot(ada.page, `theme-${scheme}-3-board`);
       await shot(grace.page, `theme-${scheme}-4-voter`);
 

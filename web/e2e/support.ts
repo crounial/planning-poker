@@ -16,8 +16,9 @@ export async function shot(page: Page, name: string): Promise<void> {
 export async function newPerson(
   browser: Browser,
   colorScheme: Scheme = 'light',
+  viewport?: { width: number; height: number },
 ): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext({ colorScheme });
+  const context = await browser.newContext({ colorScheme, ...(viewport ? { viewport } : {}) });
   return { context, page: await context.newPage() };
 }
 
@@ -28,6 +29,18 @@ export async function dismissToken(page: Page): Promise<void> {
     await dismiss.click();
     await expect(page.getByText('Save your access token')).toBeHidden();
   }
+}
+
+/** Opens the Settings dialog (the facilitator) or the History dialog (everyone else). */
+export async function openSettings(page: Page): Promise<void> {
+  await page.locator('.settings-button').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+}
+
+/** Closes the dialog from its Done button. Page content behind an open dialog is inert, so close it first. */
+export async function closeSettings(page: Page): Promise<void> {
+  await page.getByRole('dialog').getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
 }
 
 export function card(page: Page, label: string) {

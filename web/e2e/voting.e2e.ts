@@ -56,8 +56,8 @@ test('two people estimate a story: votes stay hidden until the facilitator revea
     await expect(grace.page.locator('.participants')).toContainText('Ada');
 
     // Only the facilitator gets a Reveal button.
-    await expect(ada.page.getByRole('button', { name: 'Reveal cards' })).toBeVisible();
-    await expect(grace.page.getByRole('button', { name: 'Reveal cards' })).toHaveCount(0);
+    await expect(ada.page.getByRole('button', { name: 'Flip cards' })).toBeVisible();
+    await expect(grace.page.getByRole('button', { name: 'Flip cards' })).toHaveCount(0);
 
     // Votes: the card you pick is marked, and the other person only sees that you voted.
     await ada.page.getByRole('button', { name: '5', exact: true }).click();
@@ -65,7 +65,7 @@ test('two people estimate a story: votes stay hidden until the facilitator revea
       'aria-pressed',
       'true',
     );
-    await expect(grace.page.locator('.votes')).toContainText('Ada');
+    await expect(grace.page.locator('.participants li', { hasText: 'Ada' })).toContainText('Voted');
     await expect(grace.page.getByText('1 of 2 have voted')).toBeVisible();
 
     await grace.page.getByRole('button', { name: '8', exact: true }).click();
@@ -81,14 +81,14 @@ test('two people estimate a story: votes stay hidden until the facilitator revea
     await shot(grace.page, 'voting-2-hidden-voter');
 
     // Reveal.
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     for (const { page } of [ada, grace]) {
       await expect(page.locator('.vote-card')).toHaveText(['5', '8']);
       await expect(page.locator('.stat-average')).toHaveText('6.5');
       await expect(page.locator('.stat-median')).toHaveText('6.5');
       await expect(page.locator('.consensus-near')).toContainText('5 and 8');
-      await expect(page.getByRole('button', { name: 'Reveal cards' })).toHaveCount(0);
-      await expect(page.locator('.deck')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Flip cards' })).toHaveCount(0);
+      await expect(page.getByRole('group', { name: 'Your card' })).toHaveCount(0);
     }
     await shot(ada.page, 'voting-3-revealed');
 

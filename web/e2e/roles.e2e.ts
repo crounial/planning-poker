@@ -56,19 +56,21 @@ test('an observer can watch but cannot vote, reveal, or start a re-vote', async 
 
     await expect(linus.page.getByText('You are observing, so you cannot vote.')).toBeVisible();
     await expect(linus.page.locator('.poker-card')).toHaveCount(0);
-    await expect(linus.page.getByRole('button', { name: 'Reveal cards' })).toHaveCount(0);
+    await expect(linus.page.getByRole('button', { name: 'Flip cards' })).toHaveCount(0);
     await expect(linus.page.getByRole('button', { name: 'Re-vote' })).toHaveCount(0);
-    await expect(ada.page.getByRole('button', { name: 'Reveal cards' })).toBeVisible();
-    await expect(grace.page.getByRole('button', { name: 'Reveal cards' })).toHaveCount(0);
+    await expect(ada.page.getByRole('button', { name: 'Flip cards' })).toBeVisible();
+    await expect(grace.page.getByRole('button', { name: 'Flip cards' })).toHaveCount(0);
 
     await ada.page.getByRole('button', { name: '5', exact: true }).click();
     await grace.page.getByRole('button', { name: '5', exact: true }).click();
     await expect(linus.page.getByText('2 of 2 have voted')).toBeVisible();
     await expect(linus.page.locator('.vote-card')).toHaveCount(0);
-    await expect(linus.page.locator('.votes')).not.toContainText('Linus');
+    await expect(linus.page.locator('.participants li', { hasText: 'Linus' })).toContainText(
+      'Observing',
+    );
     await shot(linus.page, 'roles-1-observer-cannot-vote');
 
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(linus.page.locator('.vote-card')).toHaveText(['5', '5']);
     await expect(linus.page.locator('.consensus-full')).toContainText('everyone chose 5');
     await expect(linus.page.getByRole('button', { name: 'Re-vote' })).toHaveCount(0);

@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
@@ -12,13 +13,14 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Observable, catchError, map, of } from 'rxjs';
 import { Board } from '../board/board';
-import { DeckPicker } from '../deck-picker/deck-picker';
-import { RoomHistory } from '../room-history/room-history';
-import { RoundTimer } from '../round-timer/round-timer';
+import { Players } from '../players/players';
+import { RoomControls } from '../room-controls/room-controls';
+import { SettingsDialog } from '../settings-dialog/settings-dialog';
 import { StoryList } from '../story-list/story-list';
+import { HeaderIdentity } from '../identity';
 import { JoinForm } from '../join-form/join-form';
 import { ApiError } from '../rooms/api-error';
-import { ParticipantInfo, RoomSnapshot } from '../rooms/models';
+import { RoomSnapshot } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi, normalizeCode } from '../rooms/rooms-api';
 import { SessionStore } from '../rooms/session-store';
@@ -42,7 +44,7 @@ function toState(error: ApiError): RoomState {
 
 @Component({
   selector: 'app-room',
-  imports: [Board, DeckPicker, JoinForm, RouterLink, StoryList, RoundTimer, RoomHistory],
+  imports: [Board, JoinForm, Players, RoomControls, RouterLink, SettingsDialog, StoryList],
   templateUrl: './room.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [RoomLive],
@@ -77,21 +79,27 @@ export class RoomPage {
       : current.snapshot;
   });
 
-  protected readonly online = computed<ParticipantInfo[]>(
-    () => this.view()?.participants.filter((p) => p.isConnected) ?? [],
-  );
-  protected readonly offline = computed<ParticipantInfo[]>(
-    () => this.view()?.participants.filter((p) => !p.isConnected) ?? [],
-  );
-
   protected readonly issued = computed(() => {
     const session = this.sessionStore.latest();
     return session !== null && session.code === this.normalizedCode() ? session : null;
   });
 
   protected readonly feedback = signal<string | null>(null);
+  protected readonly settingsOpen = signal(false);
 
   constructor() {
+    // Tell the app header who you are while a room is showing.
+    const identity = inject(HeaderIdentity);
+    inject(DestroyRef).onDestroy(() => identity.you.set(null));
+    effect(() => {
+      const snapshot = this.view();
+      identity.you.set(
+        snapshot === null
+          ? null
+          : { displayName: snapshot.you.displayName, role: snapshot.you.role },
+      );
+    });
+
     // Go live once the room has loaded; drop the connection when it is not showing a room.
     effect(() => {
       const current = this.state();
@@ -104,6 +112,10 @@ export class RoomPage {
         }
       });
     });
+  }
+
+  protected openSettings(): void {
+    this.settingsOpen.set(true);
   }
 
   protected reload(): void {

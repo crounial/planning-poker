@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  DestroyRef,
   computed,
   effect,
   inject,
@@ -12,6 +11,7 @@ import { ApiError } from '../rooms/api-error';
 import { RoomSnapshot } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
+import { injectCountdown } from './countdown';
 
 /** Formats a non-negative second count as m:ss (or mm:ss when at least 10 minutes). */
 export function formatCountdown(seconds: number): string {
@@ -33,38 +33,27 @@ export function formatCountdown(seconds: number): string {
 export class RoundTimer {
   private readonly api = inject(RoomsApi);
   private readonly live = inject(RoomLive);
-  private readonly destroyRef = inject(DestroyRef);
 
   readonly snapshot = input.required<RoomSnapshot>();
 
   protected readonly seconds = signal(60);
   protected readonly busy = signal(false);
   protected readonly problem = signal<string[]>([]);
-  protected readonly remaining = signal(0);
+  protected readonly remaining = injectCountdown(() => this.snapshot());
 
-  private ticker: ReturnType<typeof setInterval> | null = null;
-  private clockOffsetMs = 0;
   private lastStatus: RoomSnapshot['timer']['status'] | null = null;
 
   constructor() {
-    this.destroyRef.onDestroy(() => this.stopTicker());
     effect(() => {
       const timer = this.snapshot().timer;
       const defaultSeconds =
         this.snapshot().room.timerSecondsDefault > 0
           ? this.snapshot().room.timerSecondsDefault
           : 60;
-      this.clockOffsetMs = Date.parse(timer.serverNow) - Date.now();
-      this.remaining.set(this.computeRemaining());
       if (timer.status === 'Idle' && this.lastStatus !== 'Idle') {
         this.seconds.set(defaultSeconds);
       }
       this.lastStatus = timer.status;
-      if (timer.status === 'Running' && timer.endsAt) {
-        this.startTicker();
-      } else {
-        this.stopTicker();
-      }
     });
   }
 
@@ -126,26 +115,5 @@ export class RoundTimer {
         this.problem.set(error.lines);
       },
     });
-  }
-
-  private startTicker(): void {
-    this.stopTicker();
-    this.ticker = setInterval(() => this.remaining.set(this.computeRemaining()), 200);
-  }
-
-  private stopTicker(): void {
-    if (this.ticker !== null) {
-      clearInterval(this.ticker);
-      this.ticker = null;
-    }
-  }
-
-  private computeRemaining(): number {
-    const timer = this.snapshot().timer;
-    if (timer.status === 'Running' && timer.endsAt) {
-      const serverNow = Date.now() + this.clockOffsetMs;
-      return Math.max(0, Math.ceil((Date.parse(timer.endsAt) - serverNow) / 1000));
-    }
-    return Math.max(0, timer.remainingSeconds);
   }
 }

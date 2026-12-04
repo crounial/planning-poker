@@ -1,6 +1,16 @@
 import AxeBuilder from '@axe-core/playwright';
 import { Page, expect, test } from '@playwright/test';
-import { card, contrast, createRoom, dismissToken, newPerson, type Scheme } from './support';
+import {
+  card,
+  closeSettings,
+  contrast,
+  createRoom,
+  dismissToken,
+  joinRoom,
+  newPerson,
+  openSettings,
+  type Scheme,
+} from './support';
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -58,12 +68,22 @@ for (const scheme of ['light', 'dark'] as const) {
       await card(grace.page, '8').click();
       await audit(grace.page, 'voter, card picked');
       await audit(linus.page, 'observer');
-      await ada.page.getByRole('button', { name: 'Start' }).click();
+      await ada.page.getByRole('button', { name: 'Reset timer' }).click();
+      await expect(ada.page.locator('.players-head .timer-clock')).toContainText(/00:0/);
       await audit(ada.page, 'timer running');
-      await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+      await ada.page.getByRole('button', { name: 'Flip cards' }).click();
       await expect(ada.page.locator('.vote-card')).toHaveCount(2);
       await audit(ada.page, 'facilitator, revealed with history');
       await audit(grace.page, 'voter, revealed');
+
+      await openSettings(ada.page);
+      await expect(ada.page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+      await audit(ada.page, 'settings dialog with room history');
+      await closeSettings(ada.page);
+      await openSettings(grace.page);
+      await expect(grace.page.getByRole('heading', { name: 'Room history' })).toBeVisible();
+      await audit(grace.page, 'history dialog for a voter');
+      await closeSettings(grace.page);
 
       await ada.page.getByRole('button', { name: 'Re-vote' }).click();
       await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
@@ -71,7 +91,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(ada.page.locator('app-story-list').getByText('Login page')).toBeVisible();
       await audit(ada.page, 'backlog with two stories');
 
+      await openSettings(ada.page);
       await ada.page.getByRole('button', { name: 'Close room' }).click();
+      await closeSettings(ada.page);
       await expect(ada.page.getByText('The room was closed')).toBeVisible();
       await audit(ada.page, 'closed room');
 
@@ -88,6 +110,34 @@ for (const scheme of ['light', 'dark'] as const) {
       await ada.context.close();
       await grace.context.close();
       await linus.context.close();
+    }
+  });
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`the narrow (phone) layout passes the automated checks in the ${scheme} theme`, async ({
+    browser,
+  }) => {
+    const phone = { width: 390, height: 844 };
+    const ada = await newPerson(browser, scheme, phone);
+    const grace = await newPerson(browser, scheme, phone);
+    try {
+      const code = await createRoom(ada.page, 'Sprint 42', 'Ada');
+      await dismissToken(ada.page);
+      await joinRoom(grace.page, code, 'Grace');
+      await dismissToken(grace.page);
+      await card(grace.page, '8').click();
+      await audit(ada.page, 'phone, facilitator voting');
+      await audit(grace.page, 'phone, voter');
+      await card(ada.page, '5').click();
+      await ada.page.getByRole('button', { name: 'Flip cards' }).click();
+      await expect(ada.page.locator('.vote-card')).toHaveCount(2);
+      await audit(ada.page, 'phone, revealed');
+      await openSettings(ada.page);
+      await audit(ada.page, 'phone, settings dialog');
+    } finally {
+      await ada.context.close();
+      await grace.context.close();
     }
   });
 }
@@ -128,8 +178,30 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly Scheme[]) {
         ['online', 'ok-bg'],
         ['danger-border', 'danger-bg'],
         ['danger-border', 'bg'],
+        ['danger-border', 'surface'],
         ['accent', 'bg'],
       ];
+      // Avatars carry white initials on one of eight tones.
+      const tones = await person.page.evaluate(() =>
+        Array.from({ length: 8 }, (_, tone) => {
+          const probe = document.createElement('span');
+          probe.className = `avatar avatar-tone-${tone}`;
+          document.body.append(probe);
+          const style = getComputedStyle(probe);
+          const toHex = (rgb: string) =>
+            '#' +
+            (rgb.match(/\d+/g) ?? [])
+              .slice(0, 3)
+              .map((n) => Number(n).toString(16).padStart(2, '0'))
+              .join('');
+          const result = { back: toHex(style.backgroundColor), fore: toHex(style.color) };
+          probe.remove();
+          return result;
+        }),
+      );
+      for (const [index, tone] of tones.entries()) {
+        expect(contrast(tone.fore, tone.back), `avatar tone ${index}`).toBeGreaterThanOrEqual(4.5);
+      }
       for (const [foreground, back] of text) {
         expect(
           contrast(await token(foreground), await token(back)),

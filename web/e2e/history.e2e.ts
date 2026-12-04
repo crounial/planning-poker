@@ -1,6 +1,7 @@
 import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openSettings } from './support';
 
 const shotsDir = process.env['E2E_SHOTS_DIR'];
 
@@ -54,16 +55,19 @@ test('history keeps both rounds, and a closed room stays readable and exportable
 
     await card(ada.page, '5').click();
     await card(grace.page, '8').click();
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.locator('.vote-card')).toHaveText(['5', '8']);
 
     await ada.page.getByRole('button', { name: 'Re-vote' }).click();
     await expect(ada.page.getByText('0 of 2 have voted')).toBeVisible();
     await card(ada.page, '5').click();
     await card(grace.page, '5').click();
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.locator('.consensus-full')).toContainText('everyone chose 5');
 
+    // History, export and Close room are in the dialog behind Settings (History for everyone else).
+    await openSettings(ada.page);
+    await openSettings(grace.page);
     const adaHistory = ada.page.locator('app-room-history');
     const graceHistory = grace.page.locator('app-room-history');
     await expect(adaHistory.getByRole('heading', { name: 'Round 1' })).toBeVisible();

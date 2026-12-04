@@ -56,7 +56,7 @@ test('the facilitator can add two stories and the room estimates both', async ({
 
     await ada.page.getByRole('button', { name: '5', exact: true }).click();
     await grace.page.getByRole('button', { name: '5', exact: true }).click();
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.getByText('Consensus: everyone chose 5.')).toBeVisible();
     await expect(
       ada.page.locator('.stories').getByText('5', { exact: true }).first(),
@@ -78,7 +78,7 @@ test('the facilitator can add two stories and the room estimates both', async ({
 
     await ada.page.getByRole('button', { name: '8', exact: true }).click();
     await grace.page.getByRole('button', { name: '8', exact: true }).click();
-    await ada.page.getByRole('button', { name: 'Reveal cards' }).click();
+    await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.getByText('Consensus: everyone chose 8.')).toBeVisible();
     await expect(grace.page.getByText('Consensus: everyone chose 8.')).toBeVisible();
     await expect(ada.page.locator('.stories li').first()).toContainText('5');

@@ -1,0 +1,35 @@
+@let snap = snapshot();
+<section class="players" aria-labelledby="players-heading">
+  <div class="players-head">
+    <h2 id="players-heading">
+      Players <span class="count">({{ rows().length }})</span>
+    </h2>
+    <app-timer-clock [snapshot]="snap" />
+  </div>
+  <ul class="participants">
+    @for (row of rows(); track row.person.id) {
+      <li [class.player-offline]="row.dot === 'offline'">
+        <app-avatar [name]="row.person.displayName" [dot]="row.dot" />
+        <span class="player-text">
+          <span class="player-name">
+            {{ row.person.displayName }}
+            @if (row.isYou) {
+              <span class="you-tag">you</span>
+            }
+            @if (row.person.role === 'Facilitator') {
+              <span class="role">Facilitator</span>
+            }
+          </span>
+          <span class="player-state" [class.votes-missing]="row.state.includes('No vote')">{{
+            row.state
+          }}</span>
+        </span>
+        @if (row.card !== null) {
+          <strong class="vote-card">{{ row.card }}</strong>
+        }
+      </li>
+    } @empty {
+      <li class="hint">Nobody is here yet.</li>
+    }
+  </ul>
+</section>

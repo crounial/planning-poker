@@ -1,16 +1,24 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { CardFace } from '../card-face/card-face';
 import { ApiError } from '../rooms/api-error';
-import { ParticipantInfo, RevealedResult, RoomSnapshot, StoryInfo } from '../rooms/models';
+import { RevealedResult, RoomSnapshot, StoryInfo } from '../rooms/models';
 import { RoomLive } from '../rooms/room-live';
 import { RoomsApi } from '../rooms/rooms-api';
+import { cardName, currentResult, currentStory } from '../rooms/room-view';
+
+interface ResultCard {
+  card: string;
+  count: number;
+}
 
 /**
- * The estimation table for the room's current story: the deck to pick from, who has voted (never which card
- * until the reveal), the facilitator's Reveal button, and the result once it is revealed. It reads the room
- * from the page and writes through `RoomsApi`; `RoomLive` (provided by the room page) shows the outcome.
+ * The estimation table for the room's current story: its title, the deck as playing cards to pick from, and,
+ * once the round is revealed, how many votes each card got. Voting status, the Flip button, and the statistics
+ * are in the sidebar (`RoomControls`, `Players`). It writes votes through `RoomsApi`; `RoomLive` shows the outcome.
  */
 @Component({
   selector: 'app-board',
+  imports: [CardFace],
   templateUrl: './board.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -23,25 +31,12 @@ export class Board {
   protected readonly busy = signal(false);
   protected readonly problem = signal<string[]>([]);
 
-  protected readonly story = computed<StoryInfo | null>(() => {
-    const { stories, currentStoryId } = this.snapshot();
-    return stories.find((s) => s.id === currentStoryId) ?? null;
-  });
+  protected readonly story = computed<StoryInfo | null>(() => currentStory(this.snapshot()));
 
   /** The revealed round for the shown story, or null while its cards are still face down. */
-  protected readonly result = computed<RevealedResult | null>(() => {
-    const result = this.snapshot().result;
-    return result !== null && result.storyId === this.story()?.id ? result : null;
-  });
+  protected readonly result = computed<RevealedResult | null>(() => currentResult(this.snapshot()));
 
   protected readonly open = computed(() => this.snapshot().room.status === 'Open');
-
-  /** Everyone who estimates: observers watch only. */
-  protected readonly voters = computed<ParticipantInfo[]>(() =>
-    this.snapshot().participants.filter((p) => p.role !== 'Observer'),
-  );
-
-  protected readonly votedCount = computed(() => this.voters().filter((p) => p.hasVoted).length);
 
   protected readonly canVote = computed(
     () =>
@@ -51,27 +46,17 @@ export class Board {
       this.snapshot().you.role !== 'Observer',
   );
 
-  protected readonly canReveal = computed(
-    () =>
-      this.open() &&
-      this.story() !== null &&
-      this.result() === null &&
-      this.snapshot().you.role === 'Facilitator',
-  );
-
-  protected readonly canRevote = computed(
-    () => this.open() && this.result() !== null && this.snapshot().you.role === 'Facilitator',
-  );
-
-  /** Voters with no card in the revealed round. */
-  protected readonly missing = computed<ParticipantInfo[]>(() => {
+  /** Every card in the deck with the votes it got, for the revealed round. */
+  protected readonly resultCards = computed<ResultCard[]>(() => {
     const result = this.result();
     if (result === null) {
       return [];
     }
-    const voted = new Set(result.votes.map((v) => v.participantId));
-    return this.voters().filter((p) => !voted.has(p.id));
+    const counts = new Map(result.stats.distribution.map((entry) => [entry.card, entry.count]));
+    return this.snapshot().room.cards.map((card) => ({ card, count: counts.get(card) ?? 0 }));
   });
+
+  protected readonly name = cardName;
 
   protected vote(card: string): void {
     if (this.busy() || !this.canVote()) {
@@ -84,42 +69,10 @@ export class Board {
         this.busy.set(false);
         this.live.recordMyVote(card);
       },
-      error: (error: ApiError) => this.fail(error),
-    });
-  }
-
-  protected reveal(): void {
-    if (this.busy() || !this.canReveal()) {
-      return;
-    }
-    this.busy.set(true);
-    this.problem.set([]);
-    this.api.reveal(this.snapshot().room.code).subscribe({
-      next: (result) => {
+      error: (error: ApiError) => {
         this.busy.set(false);
-        this.live.applyRevealed(result);
+        this.problem.set(error.lines);
       },
-      error: (error: ApiError) => this.fail(error),
     });
-  }
-
-  protected revote(): void {
-    if (this.busy() || !this.canRevote()) {
-      return;
-    }
-    this.busy.set(true);
-    this.problem.set([]);
-    this.api.revote(this.snapshot().room.code).subscribe({
-      next: (reset) => {
-        this.busy.set(false);
-        this.live.applyRoundReset(reset);
-      },
-      error: (error: ApiError) => this.fail(error),
-    });
-  }
-
-  private fail(error: ApiError): void {
-    this.busy.set(false);
-    this.problem.set(error.lines);
   }
 }

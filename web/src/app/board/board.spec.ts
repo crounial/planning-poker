@@ -68,40 +68,58 @@ describe('Board', () => {
     });
   });
 
-  it('shows the average, median and a near-consensus callout with the distribution', async () => {
-    await show({ result: near });
+  it('shows the deck as playing cards with the value in each corner, named for screen readers', async () => {
+    await show({});
 
-    expect(root.querySelector('.stat-average')?.textContent).toBe('6.5');
-    expect(root.querySelector('.stat-median')?.textContent).toBe('6.5');
-    expect(root.querySelector('.consensus-near')?.textContent).toContain('5 and 8');
-    expect(root.querySelectorAll('.distribution li')).toHaveLength(2);
+    const cards = [...root.querySelectorAll('.deck[role="group"] button.playing-card')];
+    expect(
+      cards.map((card) => card.querySelector('.visually-hidden')?.textContent?.trim()),
+    ).toEqual(['S', 'M', 'L']);
+    const first = cards[0];
+    expect(first.querySelectorAll('.pc-corner')).toHaveLength(2);
+    expect(first.querySelector('.pc-face')?.textContent?.trim()).toBe('S');
+    // The picture is decorative: the button's name is its visually hidden text.
+    expect(first.querySelectorAll('[aria-hidden="true"]').length).toBeGreaterThanOrEqual(3);
+    expect(root.querySelector('#board-heading')?.textContent).toContain('Story 1');
   });
 
-  it('says n/a for the average of a deck with no numbers, and explains it', async () => {
-    await show({
-      result: {
-        ...near,
-        stats: { ...near.stats, numericCount: 0, average: null, median: null, consensus: 'None' },
-      },
-    });
+  it('shows the coffee card as a cup and calls it the coffee break', async () => {
+    await show({ room: { ...snapshot.room, cards: ['5', '\u2615'] } });
 
-    expect(root.querySelector('.stat-average')?.textContent).toBe('n/a');
-    expect(text(fixture)).toContain('Average and median count only the numeric cards');
+    const cup = root.querySelectorAll('.playing-card')[1];
+    expect(cup.querySelector('.visually-hidden')?.textContent?.trim()).toBe('Coffee break');
+    expect(cup.querySelector('svg.pc-cup')).not.toBeNull();
+    expect(cup.querySelector('.pc-corner')?.textContent).toBe('C');
   });
 
-  it('shows the final estimate of the story and lists voters who did not vote', async () => {
-    await show({
-      participants: [
-        person('p-1', 'Ada', true),
-        person('p-2', 'Grace', true),
-        person('p-3', 'Linus', true),
-      ],
-      stories: [{ ...snapshot.stories[0], status: 'Revealed', finalEstimate: '5' }],
-      result: near,
-    });
+  it('marks the picked card and says what to do', async () => {
+    await show({ you: { ...snapshot.you, vote: 'M' } });
 
-    expect(root.querySelector('.stat-final')?.textContent).toBe('5');
-    expect(root.querySelector('.votes-missing')?.textContent).toContain('Linus');
+    const pressed = [...root.querySelectorAll('.playing-card')].map((card) =>
+      card.getAttribute('aria-pressed'),
+    );
+    expect(pressed).toEqual(['false', 'true', 'false']);
+    expect(text(fixture)).toContain('You picked M');
+  });
+
+  it('shows the story description under the title', async () => {
+    await show({ stories: [{ ...snapshot.stories[0], description: 'As a user I can sign in.' }] });
+
+    expect(root.querySelector('.board-description')?.textContent).toContain('sign in');
+  });
+
+  it('replaces the cards with how many votes each card got once revealed', async () => {
+    await show({ result: near, room: { ...snapshot.room, cards: ['3', '5', '8'] } });
+
+    expect(root.querySelector('.deck[role="group"]')).toBeNull();
+    const results = [...root.querySelectorAll('.deck-results li')];
+    expect(results).toHaveLength(3);
+    expect(results.map((li) => li.classList.contains('has-votes'))).toEqual([false, true, true]);
+    expect(results[1].querySelector('.pc-count')?.textContent).toBe('1');
+    expect(results[0].querySelector('.pc-count')).toBeNull();
+    expect(results[0].textContent).toContain('3: 0 votes');
+    expect(results[1].textContent).toContain('5: 1 vote');
+    expect(root.querySelector('.round-tag')?.textContent).toContain('Revealed');
   });
 
   it('does not offer cards when the room is closed', async () => {
@@ -111,57 +129,24 @@ describe('Board', () => {
     expect(text(fixture)).toContain('voting has ended');
   });
 
-  it('does not count observers among the voters', async () => {
-    await show({
-      participants: [
-        person('p-1', 'Ada', true),
-        { ...person('p-3', 'Linus', true), role: 'Observer' },
-      ],
-    });
-
-    expect(text(fixture)).toContain('0 of 1 have voted');
-    expect(text(fixture)).not.toContain('Linus');
-  });
-
-  it('disables Reveal until someone has voted', async () => {
-    await show({
-      you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: null },
-    });
-
-    expect(root.querySelector<HTMLButtonElement>('button.primary')?.disabled).toBe(true);
-    expect(text(fixture)).toContain('Reveal is available once someone has voted');
-  });
-
-  it('shows Re-vote only to the facilitator after a reveal', async () => {
-    await show({
-      you: { participantId: 'p-1', displayName: 'Ada', role: 'Facilitator', vote: '5' },
-      result: near,
-    });
-    expect(root.querySelector('button.secondary')?.textContent).toContain('Re-vote');
-
-    await show({ result: near });
-    expect(root.querySelector('button.secondary')).toBeNull();
-    expect(text(fixture)).toContain('The facilitator can start a new round');
-  });
-
-  it('hides every control from an observer, including after a reveal', async () => {
-    await show({
-      you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer', vote: null },
-      participants: [
-        person('p-1', 'Ada', true),
-        person('p-2', 'Grace', true),
-        { ...person('p-3', 'Linus', true), role: 'Observer' },
-      ],
-    });
+  it('shows no cards to an observer, only the result after a reveal', async () => {
+    const observer = {
+      you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer' as const, vote: null },
+    };
+    await show(observer);
     expect(root.querySelector('.deck')).toBeNull();
-    expect(root.querySelector('button.primary')).toBeNull();
     expect(text(fixture)).toContain('You are observing');
 
-    await show({
-      you: { participantId: 'p-3', displayName: 'Linus', role: 'Observer', vote: null },
-      result: near,
-    });
-    expect(root.querySelector('button.secondary')).toBeNull();
-    expect(root.querySelector('.vote-card')).not.toBeNull();
+    await show({ ...observer, result: near, room: { ...snapshot.room, cards: ['5', '8'] } });
+    expect(root.querySelector('.deck[role="group"]')).toBeNull();
+    expect(root.querySelector('.deck-results')).not.toBeNull();
+    expect(root.querySelector('button')).toBeNull();
+  });
+
+  it('says so when there is no current story', async () => {
+    await show({ stories: [], currentStoryId: null });
+
+    expect(root.querySelector('.deck')).toBeNull();
+    expect(text(fixture)).toContain('No story is being estimated.');
   });
 });

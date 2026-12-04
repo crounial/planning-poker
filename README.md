@@ -408,7 +408,7 @@ commands stay on REST.
 
 Playwright drives the real app in Chromium with separate browser contexts (separate people): create a room, join
 as a voter or an observer, vote, check that nothing is revealed early (including in what the server pushed over
-the hub), reveal, re-vote, and refresh. An observer never sees cards or the Reveal / Re-vote buttons. It needs
+the hub), reveal, re-vote, and refresh. An observer never sees cards or the Flip cards / Re-vote buttons. It needs
 the database up and migrated and the connection string in user secrets, exactly as in
 [Database](#database). Playwright starts the API (`dotnet run`, port 5080) and the Angular dev server (port 4200)
 itself, or reuses ones already running there.
@@ -448,11 +448,28 @@ Never commit secrets, passwords, or connection strings.
   publishes port 1433 on `127.0.0.1` only. The Testcontainers tests do not use `.env` or this container;
   they start their own container with a random password.
 
+## The room page
+
+The room page (redesign chunk 1, see [docs/redesign-plan.md](docs/redesign-plan.md)) is a card board beside a
+status sidebar:
+
+- **Header:** your round avatar and name, and the colour theme control, at the right.
+- **Board:** the room name, the story being estimated, and the deck as playing cards (five across, three on a
+  phone; the coffee card is a cup icon labelled C). After the flip the cards show how many votes each got.
+- **Sidebar (about 310 px, below the board on a phone):** a status banner ("Waiting on N players to vote"), the
+  facilitator's **Flip cards / Re-vote**, **Reset timer** and **Skip story** buttons, the **Players** list with
+  the round clock, and a collapsible **Invite a teammate** panel. A player's dot is green when they are online
+  and have voted (or are an observer), red when an online voter has not voted, and grey when offline; the state
+  is also written as text, so colour is never the only signal.
+- **Settings:** a dialog opened from the room header. The facilitator finds the deck, the round timer (start,
+  pause, reset, duration) and the room history, export and Close room there; everyone else gets the history.
+- The stories list is unchanged for now; the next redesign chunks replace it (tabs, a New dialog, drag order).
+
 ## Themes and accessibility
 
 - **Theme:** the app follows the browser or OS preference (`prefers-color-scheme`) and reacts live if it changes
-  while the choice is **System**. The header has a **System / Light / Dark** switch (a labelled group of buttons
-  with `aria-pressed`). An explicit choice is remembered in `localStorage` under `pp-theme` (only the word
+  while the choice is **System**. The header has a compact **System / Light / Dark** switch (a labelled group of icon buttons
+  with `aria-pressed`, `aria-label` and a tooltip). An explicit choice is remembered in `localStorage` under `pp-theme` (only the word
   `light` or `dark`; choosing System removes the key). Nothing else, and never a token, goes in browser storage.
 - **No flash:** `web/public/theme-init.js` is a small same-origin script in `index.html` that sets
   `data-theme` on `<html>` before Angular starts. It is a file rather than inline code so the Content Security

@@ -22,13 +22,18 @@ describe('ThemeToggle', () => {
     const { fixture, root, buttons } = await show();
 
     expect(root.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Colour theme');
-    expect(text(fixture)).toContain('System');
-    expect(buttons().map((b) => [b.textContent?.trim(), b.getAttribute('aria-pressed')])).toEqual([
+    expect(text(fixture).trim()).toBe('');
+    expect(
+      buttons().map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')]),
+    ).toEqual([
       ['System', 'true'],
       ['Light', 'false'],
       ['Dark', 'false'],
     ]);
     expect(buttons().every((b) => b.type === 'button')).toBe(true);
+    // Icon-only: every button has a title and a decorative icon, and its name comes from aria-label.
+    expect(buttons().every((b) => b.title === b.getAttribute('aria-label'))).toBe(true);
+    expect(buttons().every((b) => b.querySelector('svg[aria-hidden="true"]') !== null)).toBe(true);
   });
 
   it('switches to dark, remembers it, and can return to system', async () => {

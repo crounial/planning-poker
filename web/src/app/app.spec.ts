@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { App } from './app';
+import { HeaderIdentity } from './identity';
 import { routes } from './app.routes';
 
 @Component({ template: '<p>Page</p>' })
@@ -26,6 +27,24 @@ describe('App', () => {
     expect(root.querySelector('a.brand')?.textContent).toContain('Planning Poker');
     expect(root.querySelector('a.skip-link')?.getAttribute('href')).toBe('#main');
     expect(root.querySelector('main#main')).not.toBeNull();
+  });
+
+  it('shows your name and avatar in the header only while you are in a room', async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.who')).toBeNull();
+
+    TestBed.inject(HeaderIdentity).you.set({ displayName: 'Blake', role: 'Facilitator' });
+    await fixture.whenStable();
+    expect(root.querySelector('.who-name')?.textContent).toBe('Blake');
+    expect(root.querySelector('.who .avatar')?.textContent).toContain('B');
+    expect(root.querySelector('.who')?.getAttribute('title')).toBe('Facilitator');
+    expect(root.querySelector('.header-end app-theme-toggle')).not.toBeNull();
+
+    TestBed.inject(HeaderIdentity).you.set(null);
+    await fixture.whenStable();
+    expect(root.querySelector('.who')).toBeNull();
   });
 
   it('shows the landing page at the root', async () => {

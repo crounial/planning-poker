@@ -1,6 +1,7 @@
 import { Browser, BrowserContext, Page, expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { closeSettings, openSettings } from './support';
 
 const shotsDir = process.env['E2E_SHOTS_DIR'];
 
@@ -46,35 +47,53 @@ test('the facilitator starts, pauses, and expires a timer without revealing the 
     await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
     await dismissToken(grace.page);
 
+    // Everyone sees the clock in the players header and the notice; only the facilitator has the buttons.
+    const adaClock = ada.page.locator('.players-head .timer-clock');
+    const graceClock = grace.page.locator('.players-head .timer-clock');
+    await expect(adaClock).toContainText('00:00:00');
+    await expect(grace.page.getByRole('button', { name: 'Reset timer' })).toHaveCount(0);
+    await expect(grace.page.locator('.settings-button')).toContainText('History');
+
+    // Pause and the length are in Settings.
+    await openSettings(ada.page);
     const adaTimer = ada.page.locator('app-round-timer');
-    const graceTimer = grace.page.locator('app-round-timer');
-    await expect(graceTimer.getByRole('button', { name: 'Start' })).toHaveCount(0);
     await adaTimer.getByLabel('Seconds').fill('20');
     await adaTimer.getByRole('button', { name: 'Start' }).click();
     await expect(adaTimer.getByText('The countdown is running')).toBeVisible();
-    await expect(graceTimer.getByText('The countdown is running')).toBeVisible();
-    await expect(adaTimer.locator('.timer-display')).not.toHaveText('0:00');
-    await expect(graceTimer.locator('.timer-display')).not.toHaveText('0:00');
+    await expect(adaClock).not.toContainText('00:00:00');
+    await expect(graceClock).not.toContainText('00:00:00');
     await shot(ada.page, 'timer-1-running');
 
     await adaTimer.getByRole('button', { name: 'Pause' }).click();
     await expect(adaTimer.getByText('The timer is paused.')).toBeVisible();
-    await expect(graceTimer.getByText('The timer is paused.')).toBeVisible();
+    await expect(graceClock).toContainText('(paused)');
     await expect(adaTimer.getByRole('button', { name: 'Resume' })).toBeVisible();
     await shot(ada.page, 'timer-2-paused');
-
     await adaTimer.getByRole('button', { name: 'Reset' }).click();
     await expect(adaTimer.getByRole('button', { name: 'Start' })).toBeVisible();
+    await closeSettings(ada.page);
+
+    // Reset timer in the sidebar restarts the countdown (the room has no default, so 60 seconds).
+    await ada.page.getByRole('button', { name: 'Reset timer' }).click();
+    await expect(adaClock).not.toContainText('00:00:00');
+    await expect(graceClock).not.toContainText('00:00:00');
+    // Nothing was running, so it restarts with the 60-second fallback.
+    await expect(adaClock).toContainText(/00:01:00|00:00:5\d/);
+
+    // A short countdown runs out: everyone is told, and nothing is revealed.
+    await openSettings(ada.page);
+    await adaTimer.getByRole('button', { name: 'Reset' }).click();
     await adaTimer.getByLabel('Seconds').fill('2');
     await adaTimer.getByRole('button', { name: 'Start' }).click();
-    await expect(adaTimer.getByText('Time is up. The cards have not been revealed.')).toBeVisible({
+    await closeSettings(ada.page);
+    await expect(ada.page.getByText('Time is up. The cards have not been revealed.')).toBeVisible({
       timeout: 15000,
     });
     await expect(
-      graceTimer.getByText('Time is up. The cards have not been revealed.'),
+      grace.page.getByText('Time is up. The cards have not been revealed.'),
     ).toBeVisible();
     await expect(ada.page.locator('.vote-card')).toHaveCount(0);
-    await expect(ada.page.getByRole('button', { name: 'Reveal cards' })).toBeVisible();
+    await expect(ada.page.getByRole('button', { name: 'Flip cards' })).toBeVisible();
     await shot(ada.page, 'timer-3-expired');
   } finally {
     await ada.context.close();

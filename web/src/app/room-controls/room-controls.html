@@ -1,0 +1,117 @@
+@let current = story();
+@let revealed = result();
+
+<section class="room-controls" aria-labelledby="controls-heading">
+  <h2 id="controls-heading" class="visually-hidden">Round</h2>
+
+  <div
+    class="banner"
+    [class.banner-done]="revealed !== null"
+    [class.banner-idle]="current === null || !open()"
+  >
+    <p class="banner-title">{{ headline() }}</p>
+    @if (current !== null && revealed === null && open()) {
+      <p class="banner-sub tally">{{ votedCount() }} of {{ voters().length }} have voted.</p>
+    }
+
+    @if (revealed !== null) {
+      @let stats = revealed.stats;
+      @switch (stats.consensus) {
+        @case ('Full') {
+          <p class="consensus consensus-full">
+            Consensus: everyone chose <strong>{{ stats.consensusCard }}</strong>.
+          </p>
+        }
+        @case ('Near') {
+          <p class="consensus consensus-near">
+            Close: the votes are on neighbouring cards,
+            <strong>{{ stats.nearCards.join(' and ') }}</strong>.
+          </p>
+        }
+        @default {
+          <p class="consensus consensus-none">No consensus. The votes differ.</p>
+        }
+      }
+      <dl class="stats" aria-label="Result">
+        <div>
+          <dt>Average</dt>
+          <dd class="stat-average">{{ stats.average ?? 'n/a' }}</dd>
+        </div>
+        <div>
+          <dt>Median</dt>
+          <dd class="stat-median">{{ stats.median ?? 'n/a' }}</dd>
+        </div>
+        <div>
+          <dt>Votes</dt>
+          <dd class="stat-count">{{ stats.count }}</dd>
+        </div>
+        @if (current?.finalEstimate) {
+          <div>
+            <dt>Estimate</dt>
+            <dd class="stat-final">{{ current?.finalEstimate }}</dd>
+          </div>
+        }
+      </dl>
+      @if (stats.numericCount < stats.count) {
+        <p class="banner-sub">Average and median count only the numeric cards.</p>
+      }
+    }
+  </div>
+
+  @if (timerExpired()) {
+    <p class="timer-expired" role="status">Time is up. The cards have not been revealed.</p>
+  }
+
+  @if (isFacilitator() && open()) {
+    <div class="action-grid">
+      @if (revealed === null) {
+        <button
+          type="button"
+          class="primary action-wide"
+          [disabled]="busy() || !canReveal() || votedCount() === 0"
+          (click)="reveal()"
+        >
+          Flip cards
+        </button>
+      } @else {
+        <button
+          type="button"
+          class="primary action-wide"
+          [disabled]="busy() || !canRevote()"
+          (click)="revote()"
+        >
+          Re-vote
+        </button>
+      }
+      <button type="button" class="secondary" [disabled]="busy()" (click)="resetTimer()">
+        Reset timer
+      </button>
+      <button type="button" class="secondary" [disabled]="busy() || !canSkip()" (click)="skip()">
+        Skip story
+      </button>
+    </div>
+    @if (revealed === null && current !== null && votedCount() === 0) {
+      <p class="hint">Flip is available once someone has voted.</p>
+    } @else if (revealed !== null) {
+      <p class="hint">
+        Re-vote starts a new round on this story. Earlier votes are kept in the history.
+      </p>
+    }
+  } @else if (open() && current !== null) {
+    <p class="hint">
+      @if (revealed === null) {
+        The facilitator flips the cards.
+      } @else {
+        The facilitator can start a new round.
+      }
+    </p>
+  }
+
+  @if (problem().length > 0) {
+    <div class="alert" role="alert">
+      @for (line of problem(); track line) {
+        <p>{{ line }}</p>
+      }
+    </div>
+  }
+</section>

@@ -17,6 +17,7 @@ import {
   tick,
   typeInto,
 } from '../../testing/test-helpers';
+import { HeaderIdentity } from '../identity';
 import { RoomSnapshot } from '../rooms/models';
 import { RoomsApi } from '../rooms/rooms-api';
 import { RoomPage } from './room';
@@ -129,8 +130,18 @@ describe('RoomPage', () => {
     expect(people[0]).toContain('Ada');
     expect(people[1]).toContain('Grace');
     expect(people[1]).toContain('you');
-    expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
-    expect(root.querySelector('#offline-heading')).toBeNull();
+    expect(root.querySelector('#players-heading')?.textContent).toContain('Players (2)');
+    expect(root.querySelector('.player-offline')).toBeNull();
+  });
+
+  it('shows who you are in the app header while the room is showing, and clears it on leaving', async () => {
+    const identity = TestBed.inject(HeaderIdentity);
+    await open();
+    await flushSnapshot();
+    expect(identity.you()).toEqual({ displayName: 'Grace', role: 'Voter' });
+
+    fixture.destroy();
+    expect(identity.you()).toBeNull();
   });
 
   it('shows the room deck as cards to pick from, and the current story', async () => {
@@ -138,7 +149,9 @@ describe('RoomPage', () => {
     await flushSnapshot();
 
     expect(
-      [...root.querySelectorAll('.poker-card')].map((button) => button.textContent?.trim()),
+      [...root.querySelectorAll('.poker-card')].map((button) =>
+        button.querySelector('.visually-hidden')?.textContent?.trim(),
+      ),
     ).toEqual(['S', 'M', 'L']);
     expect(root.querySelector('#board-heading')?.textContent).toContain('Story 1');
   });
@@ -329,40 +342,43 @@ describe('RoomPage', () => {
       await settleView();
 
       expect(text(fixture)).toContain('Linus');
-      expect(root.querySelector('#offline-heading')?.textContent).toContain('Offline (1)');
+      expect(root.querySelectorAll('.player-offline')).toHaveLength(1);
       expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Linus joined');
     });
 
-    it('moves a participant between Online and Offline as they connect and disconnect', async () => {
+    it('greys out a participant who goes offline, moves them down, and restores them', async () => {
       await openLive();
-      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
+      expect(root.querySelectorAll('.player-offline')).toHaveLength(0);
 
       hubs.last().emit('presenceChanged', { participantId: 'p-1', isConnected: false, at: 'x' });
       await settleView();
 
-      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (1)');
-      expect(root.querySelector('#offline-heading')?.textContent).toContain('Offline (1)');
-      expect(root.querySelector('.participants-offline')?.textContent).toContain('Ada');
+      const names = [...root.querySelectorAll('.participants .player-name')].map(
+        (name) => name.textContent?.trim().split(/\s+/)[0],
+      );
+      expect(names).toEqual(['Grace', 'Ada']);
+      expect(root.querySelector('.player-offline')?.textContent).toContain('Ada');
+      expect(root.querySelector('.player-offline')?.textContent).toContain('Offline');
       expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Ada is offline');
 
       hubs.last().emit('presenceChanged', { participantId: 'p-1', isConnected: true, at: 'y' });
       await settleView();
 
-      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
-      expect(root.querySelector('#offline-heading')).toBeNull();
+      expect(root.querySelectorAll('.player-offline')).toHaveLength(0);
     });
 
     it('replaces what it shows with the snapshot the server pushes', async () => {
       await openLive([person('p-2', 'Grace', false)]);
-      expect(text(fixture)).toContain('Nobody is connected right now.');
+      expect(root.querySelectorAll('.player-offline')).toHaveLength(1);
+      expect(root.querySelector('#players-heading')?.textContent).toContain('Players (1)');
 
       hubs
         .last()
         .emit('snapshot', roomWith([person('p-1', 'Ada', true), person('p-2', 'Grace', true)]));
       await settleView();
 
-      expect(text(fixture)).not.toContain('Nobody is connected');
-      expect(root.querySelector('#participants-heading')?.textContent).toContain('Online (2)');
+      expect(root.querySelectorAll('.player-offline')).toHaveLength(0);
+      expect(root.querySelector('#players-heading')?.textContent).toContain('Players (2)');
     });
 
     it('tells the user when the connection drops, and offers to reconnect', async () => {
@@ -418,7 +434,7 @@ describe('RoomPage', () => {
 
     const buttonFor = (card: string): HTMLButtonElement =>
       [...root.querySelectorAll<HTMLButtonElement>('.poker-card')].find(
-        (button) => button.textContent?.trim() === card,
+        (button) => button.querySelector('.visually-hidden')?.textContent?.trim() === card,
       ) as HTMLButtonElement;
 
     it('sends the card you pick and shows it as picked', async () => {
@@ -445,10 +461,11 @@ describe('RoomPage', () => {
       await settleView();
 
       expect(text(fixture)).toContain('1 of 2 have voted');
-      const rows = [...root.querySelectorAll('.votes li')].map((li) => li.textContent);
+      const rows = [...root.querySelectorAll('.participants li')].map((li) => li.textContent);
       expect(rows[0]).toContain('Ada');
       expect(rows[0]).toContain('Voted');
-      expect(rows[1]).toContain('Waiting');
+      expect(rows[1]).toContain('Waiting to vote');
+      expect(text(fixture)).toContain('Waiting on 1 player to vote');
       expect(root.querySelector('.vote-card')).toBeNull();
       expect(root.querySelector('[aria-live="polite"]')?.textContent).toContain('Ada voted');
     });
@@ -461,6 +478,7 @@ describe('RoomPage', () => {
       expect(text(fixture)).toContain('2 of 2 have voted');
 
       click(root, 'button.primary');
+      expect(text(fixture)).toContain('Everyone has voted');
       const request = http.expectOne('/api/rooms/ABC234/reveal');
       expect(request.request.method).toBe('POST');
       request.flush({
@@ -484,12 +502,13 @@ describe('RoomPage', () => {
       });
       await settleView();
 
-      expect(root.querySelector('button.primary')).toBeNull();
-      expect(root.querySelector('.deck')).toBeNull();
+      expect(root.querySelector('button.primary')?.textContent).toContain('Re-vote');
+      expect(root.querySelector('.deck[role="group"]')).toBeNull();
       expect([...root.querySelectorAll('.vote-card')].map((c) => c.textContent)).toEqual([
         'M',
         'M',
       ]);
+      expect(root.querySelector('.playing-card-result.has-votes .pc-count')?.textContent).toBe('2');
       expect(root.querySelector('.consensus-full')?.textContent).toContain('everyone chose M');
       expect(root.querySelector('.round-tag')?.textContent).toContain('Revealed');
     });
@@ -532,7 +551,7 @@ describe('RoomPage', () => {
     it('hides the Reveal button from voters and the cards from observers', async () => {
       await openVoting();
       expect(root.querySelector('button.primary')).toBeNull();
-      expect(text(fixture)).toContain('The facilitator reveals the cards');
+      expect(text(fixture)).toContain('The facilitator flips the cards');
 
       hubs.last().emit('snapshot', {
         ...snapshot,
@@ -543,6 +562,7 @@ describe('RoomPage', () => {
 
       expect(root.querySelector('.deck')).toBeNull();
       expect(text(fixture)).toContain('You are observing');
+      expect(root.querySelector('.player-state')?.textContent).toBeTruthy();
     });
 
     it('lets only the facilitator start a re-vote, and returns the board to hidden voting', async () => {
@@ -583,7 +603,8 @@ describe('RoomPage', () => {
       request.flush({ storyId: 's-1', round: 2 });
       await settleView();
 
-      expect(root.querySelector('.deck')).not.toBeNull();
+      expect(root.querySelector('.deck[role="group"]')).not.toBeNull();
+      expect(root.querySelector('.deck-results')).toBeNull();
       expect(root.querySelector('.vote-card')).toBeNull();
       expect(text(fixture)).toContain('0 of 2 have voted');
       expect(root.querySelector('#board-heading')?.textContent).toContain('Voting');
@@ -642,12 +663,22 @@ describe('RoomPage', () => {
     });
   });
 
-  describe('the deck picker', () => {
-    it('is shown only to the facilitator', async () => {
+  describe('the settings dialog and the deck picker', () => {
+    const openSettings = async () => {
+      click(root, '.settings-button');
+      await settleView();
+    };
+
+    it('is shown only to the facilitator, and only while the dialog is open', async () => {
       await open();
       await flushSnapshot();
-      // The default snapshot is Grace the voter.
+      // The default snapshot is Grace the voter: the button says History and the dialog has no deck.
+      expect(root.querySelector('.settings-button')?.textContent).toContain('History');
       expect(root.querySelector('app-deck-picker')).toBeNull();
+      await openSettings();
+      expect(root.querySelector('#settings-heading')?.textContent).toBe('Room history');
+      expect(root.querySelector('app-deck-picker')).toBeNull();
+      expect(root.querySelector('app-room-history')).not.toBeNull();
 
       hubs.last().emit('snapshot', {
         ...snapshot,
@@ -655,7 +686,10 @@ describe('RoomPage', () => {
       });
       await settleView();
 
+      expect(root.querySelector('.settings-button')?.textContent).toContain('Settings');
+      expect(root.querySelector('#settings-heading')?.textContent).toBe('Settings');
       expect(root.querySelector('app-deck-picker')).not.toBeNull();
+      expect(root.querySelector('app-round-timer')).not.toBeNull();
       expect(text(fixture)).toContain('blocked once anyone has voted');
     });
 
@@ -670,17 +704,21 @@ describe('RoomPage', () => {
         ],
       });
       await settleView();
+      expect(root.querySelector('app-deck-picker')).toBeNull();
+      await openSettings();
       expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(false);
 
       hubs.last().emit('voteCast', { participantId: 'p-2', storyId: 's-1', round: 1 });
       await settleView();
       expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(true);
-      expect(root.querySelector('.deck-locked')?.textContent).toContain('once anyone has voted');
+      expect(root.querySelector('app-deck-picker .deck-locked')?.textContent).toContain(
+        'once anyone has voted',
+      );
 
       hubs.last().emit('roundReset', { storyId: 's-1', round: 2 });
       await settleView();
       expect(root.querySelector<HTMLSelectElement>('#room-deck')?.disabled).toBe(false);
-      expect(root.querySelector('.deck-locked')).toBeNull();
+      expect(root.querySelector('app-deck-picker .deck-locked')).toBeNull();
     });
   });
 });
