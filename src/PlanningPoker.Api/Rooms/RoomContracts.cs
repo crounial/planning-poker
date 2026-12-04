@@ -333,3 +333,13 @@ public sealed record HistoryVote(
     string? Card,
     DateTimeOffset SubmittedAt,
     string? Login = null);
+
+/// <summary>
+/// The stored description of one GitHub story, already sanitized (see <c>IssueHtmlSanitizer</c>). It is loaded on its own
+/// (<c>GET /stories/{id}/body</c>) and never travels in a snapshot or an event.
+/// </summary>
+/// <param name="StoryId">The story.</param>
+/// <param name="BodyVersion">The version of the body this is; the same number is the ETag.</param>
+/// <param name="Html">Sanitized HTML (empty when the issue has no description, or it is gone).</param>
+/// <param name="Truncated">True when the description was cut to fit the size limit.</param>
+public sealed record StoryBodyResponse(Guid StoryId, int BodyVersion, string Html, bool Truncated);

@@ -23,6 +23,13 @@ internal static partial class StoryEndpoints
                 + "API address itself and reads the issue with the installation token. The title, state and body are "
                 + "stored. The same issue cannot be added twice to a room (409).");
 
+        group.MapGet("/{storyId:guid}/body", GetStoryBodyAsync)
+            .WithName("GetStoryBody")
+            .WithSummary("The stored, sanitized description of a GitHub story (any participant of the room).")
+            .WithDescription(
+                "Everyone in the room sees the same description. The ETag is the body version, so a client that sends "
+                + "If-None-Match gets 304 until the description changes. Reading never calls GitHub.");
+
         group.MapPost("/{storyId:guid}/refresh", RefreshGitHubStoryAsync)
             .WithName("RefreshGitHubStory")
             .WithSummary("Check GitHub for changes to a story's issue (facilitator only).")
@@ -50,6 +57,43 @@ internal static partial class StoryEndpoints
 
         var outcome = await gitHubStories.AddAsync(room, participant, request?.Link, cancellationToken);
         return await CompleteGitHubAsync(room, outcome, github.Value.Organization, hub, http);
+    }
+
+    private static async Task<Results<Ok<StoryBodyResponse>, StatusCodeHttpResult, ProblemHttpResult>> GetStoryBodyAsync(
+        string code,
+        Guid storyId,
+        RoomService rooms,
+        GitHubStoryService gitHubStories,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, _))
+        {
+            return problem!;
+        }
+
+        var body = await gitHubStories.GetBodyAsync(room, storyId, cancellationToken);
+        if (body is null)
+        {
+            return TypedResults.Problem(
+                title: "Story not found",
+                detail: "That GitHub story is not in this room.",
+                statusCode: StatusCodes.Status404NotFound);
+        }
+
+        // Private to the signed-in browser, but it may keep a copy and ask again with If-None-Match.
+        var etag = $"\"{body.BodyVersion.ToString(CultureInfo.InvariantCulture)}\"";
+        http.Response.Headers.CacheControl = "private, no-cache";
+        http.Response.Headers.ETag = etag;
+        http.Response.Headers.XContentTypeOptions = "nosniff";
+        if (http.Request.Headers.IfNoneMatch.ToString().Split(',').Any(candidate => candidate.Trim() is var c && (c == etag || c == "W/" + etag)))
+        {
+            return TypedResults.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        return TypedResults.Ok(body);
     }
 
     private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> RefreshGitHubStoryAsync(

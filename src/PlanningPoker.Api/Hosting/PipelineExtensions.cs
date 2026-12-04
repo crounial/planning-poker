@@ -15,6 +15,9 @@ internal static partial class PipelineExtensions
         + "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; "
         + "frame-ancestors 'none'";
 
+    /// <summary>Appended to the page policy when <c>Security:RequireTrustedTypes</c> is on.</summary>
+    internal const string TrustedTypesDirective = "; require-trusted-types-for 'script'";
+
     internal const string ApiContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
 
     /// <summary>Honour <c>X-Forwarded-For</c> / <c>-Proto</c> from trusted proxies, when switched on.</summary>
@@ -53,6 +56,9 @@ internal static partial class PipelineExtensions
     public static WebApplication UseSecurityHeaders(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        var pagePolicy = app.Services.GetRequiredService<IOptions<SecurityOptions>>().Value.RequireTrustedTypes
+            ? AppContentSecurityPolicy + TrustedTypesDirective
+            : AppContentSecurityPolicy;
         app.Use(async (http, next) =>
         {
             var headers = http.Response.Headers;
@@ -62,7 +68,7 @@ internal static partial class PipelineExtensions
             headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()";
             headers.ContentSecurityPolicy = http.Request.Path.StartsWithSegments("/api")
                 ? ApiContentSecurityPolicy
-                : AppContentSecurityPolicy;
+                : pagePolicy;
             await next(http);
         });
         return app;

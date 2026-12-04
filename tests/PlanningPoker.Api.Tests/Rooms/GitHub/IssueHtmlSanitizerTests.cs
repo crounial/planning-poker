@@ -37,14 +37,11 @@ public sealed class IssueHtmlSanitizerTests
                 Assert.Matches("^(https?://|mailto:)", href);
                 Assert.Equal("_blank", element.GetAttribute("target"));
                 Assert.Equal("noopener noreferrer nofollow", element.GetAttribute("rel"));
-                Assert.Equal("no-referrer", element.GetAttribute("referrerpolicy"));
+                Assert.False(element.HasAttribute("referrerpolicy"));
             }
 
-            if (element.LocalName == "input")
-            {
-                Assert.Equal("checkbox", element.GetAttribute("type"));
-                Assert.True(element.HasAttribute("disabled"));
-            }
+            // Form controls never survive: task-list checkboxes turn into text with a name.
+            Assert.NotEqual("input", element.LocalName);
         }
 
         Assert.DoesNotContain("javascript:", output, StringComparison.OrdinalIgnoreCase);
@@ -146,17 +143,28 @@ public sealed class IssueHtmlSanitizerTests
         var output = Clean(html);
 
         AssertSafe(output);
-        Assert.Contains("<h2>Goal</h2>", output, StringComparison.Ordinal);
+        Assert.Contains("<h4>Goal</h4>", output, StringComparison.Ordinal);
         Assert.Contains("<strong>login</strong>", output, StringComparison.Ordinal);
         Assert.Contains("<code>Foo.Bar()</code>", output, StringComparison.Ordinal);
         Assert.Contains("href=\"https://example.com/docs\"", output, StringComparison.Ordinal);
         Assert.Contains("class=\"contains-task-list\"", output, StringComparison.Ordinal);
         Assert.Contains("class=\"task-list-item\"", output, StringComparison.Ordinal);
-        Assert.Equal(2, output.Split("<input", StringSplitOptions.None).Length - 1);
-        Assert.Contains("checked", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("<input", output, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"task-state\" role=\"img\" aria-label=\"Done\">\u2611</span>", output, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"task-state\" role=\"img\" aria-label=\"Not done\">\u2610</span>", output, StringComparison.Ordinal);
         Assert.Contains("<th align=\"right\">B</th>", output, StringComparison.Ordinal);
         Assert.Contains("var x = 1 &lt; 2;", output, StringComparison.Ordinal);
         Assert.Contains("<details open=\"\"><summary>More</summary>", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Headings_start_two_levels_below_the_story_title_and_stop_at_six()
+    {
+        var output = Clean("<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><h6>Six</h6><h2><em>Styled</em> two</h2>");
+
+        Assert.Equal(
+            "<h3>One</h3><h4>Two</h4><h5>Three</h5><h6>Four</h6><h6>Five</h6><h6>Six</h6><h4><em>Styled</em> two</h4>",
+            output);
     }
 
     [Fact]
@@ -165,8 +173,8 @@ public sealed class IssueHtmlSanitizerTests
         var output = Clean("<p><a href=\"https://example.com/x\" target=\"_self\" rel=\"opener\">x</a> <a href=\"mailto:a@example.com\">mail</a></p>");
 
         Assert.Equal(
-            "<p><a href=\"https://example.com/x\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" referrerpolicy=\"no-referrer\">x</a> "
-            + "<a href=\"mailto:a@example.com\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" referrerpolicy=\"no-referrer\">mail</a></p>",
+            "<p><a href=\"https://example.com/x\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">x</a> "
+            + "<a href=\"mailto:a@example.com\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">mail</a></p>",
             output);
     }
 
@@ -179,7 +187,7 @@ public sealed class IssueHtmlSanitizerTests
             + "<p>See <a href=\"/fake-org/app/issues/3\">#3</a> and <a href=\"../../pull/4\">#4</a>.</p>");
 
         AssertSafe(output);
-        Assert.Contains("<h2>Title</h2>", output, StringComparison.Ordinal);
+        Assert.Contains("<h4>Title</h4>", output, StringComparison.Ordinal);
         Assert.DoesNotContain("octicon", output, StringComparison.Ordinal);
         Assert.DoesNotContain("#title", output, StringComparison.Ordinal);
         Assert.Contains("href=\"https://github.com/fake-org/app/issues/3\"", output, StringComparison.Ordinal);

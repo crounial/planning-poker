@@ -16,6 +16,13 @@ internal sealed class SecurityOptions
     /// </summary>
     public bool RequireHttps { get; set; }
 
+    /// <summary>
+    /// Add <c>require-trusted-types-for 'script'</c> to the page's Content-Security-Policy, so the browser refuses any
+    /// string handed to an HTML or script sink (<c>innerHTML</c>, <c>eval</c>) that Angular's own sanitizer did not
+    /// vouch for. The app and its description panel were checked under it (Playwright, <c>trusted-types.e2e.ts</c>).
+    /// </summary>
+    public bool RequireTrustedTypes { get; set; }
+
     /// <summary>The public HTTPS port used in redirects (443 behind a platform front end).</summary>
     public int HttpsPort { get; set; } = 443;
 

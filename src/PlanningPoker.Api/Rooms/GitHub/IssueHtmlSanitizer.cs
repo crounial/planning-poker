@@ -198,23 +198,33 @@ internal static class IssueHtmlSanitizer
 
             anchor.SetAttribute("target", "_blank");
             anchor.SetAttribute("rel", "noopener noreferrer nofollow");
-            anchor.SetAttribute("referrerpolicy", "no-referrer");
         }
 
-        foreach (var input in root.QuerySelectorAll("input").ToArray())
+        // The description sits under the story's own title (an h2 on the board), so its headings start two levels
+        // lower: GitHub's "# Heading" must not look like a new section of the page.
+        foreach (var heading in root.QuerySelectorAll("h1,h2,h3,h4,h5,h6").ToArray())
         {
-            var checkedBox = input.HasAttribute("checked");
-            foreach (var attribute in input.Attributes.ToArray())
+            var level = Math.Min(6, heading.LocalName[1] - '0' + 2);
+            var demoted = root.Owner!.CreateElement("h" + (char)('0' + level));
+            foreach (var child in heading.ChildNodes.ToArray())
             {
-                input.RemoveAttribute(attribute.Name);
+                demoted.AppendChild(child);
             }
 
-            input.SetAttribute("type", "checkbox");
-            input.SetAttribute("disabled", string.Empty);
-            if (checkedBox)
-            {
-                input.SetAttribute("checked", string.Empty);
-            }
+            heading.Replace(demoted);
+        }
+
+        // Task-list checkboxes become plain text with a name: a disabled checkbox with no label fails the accessibility
+        // audit, and the browser would have to carry form controls inside a description for nothing.
+        foreach (var input in root.QuerySelectorAll("input").ToArray())
+        {
+            var done = input.HasAttribute("checked");
+            var state = root.Owner!.CreateElement("span");
+            state.SetAttribute("class", "task-state");
+            state.SetAttribute("role", "img");
+            state.SetAttribute("aria-label", done ? "Done" : "Not done");
+            state.TextContent = done ? "\u2611" : "\u2610";
+            input.Replace(state);
         }
 
         return Cap(root);

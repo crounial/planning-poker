@@ -314,6 +314,36 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Trusted_types_are_required_of_the_page_only_when_switched_on(bool on)
+    {
+        var webRoot = Directory.CreateTempSubdirectory("pp-webroot-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<!doctype html><title>Planning Poker</title>", Token);
+            await using var api = await ApiHarness.StartAsync(
+                sql,
+                settings: new Dictionary<string, string?> { ["Security:RequireTrustedTypes"] = on ? "true" : "false" },
+                configure: b => b.UseWebRoot(webRoot));
+            using var client = api.CreateClient();
+
+            using var page = await client.GetAsync("/", Token);
+            using var health = await client.GetAsync("/api/health", Token);
+
+            var policy = page.Headers.GetValues("Content-Security-Policy").Single();
+            Assert.Equal(on, policy.Contains("require-trusted-types-for 'script'", StringComparison.Ordinal));
+            Assert.StartsWith("default-src 'self'; script-src 'self';", policy, StringComparison.Ordinal);
+            // The API never serves a page, so its policy stays the strictest either way.
+            Assert.Equal("default-src 'none'; frame-ancestors 'none'", health.Headers.GetValues("Content-Security-Policy").Single());
+        }
+        finally
+        {
+            Directory.Delete(webRoot, recursive: true);
+        }
+    }
+
     // --- Logging -------------------------------------------------------------------------------
 
     [Fact]

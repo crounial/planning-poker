@@ -17,7 +17,8 @@ public sealed class AccessRevokedHubTests(SqlServerFixture sql)
     private static async Task<bool> WaitAsync(Task task)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        // Generous: a passing run does not wait for it, and a busy machine can take a while to deliver a hub message.
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
             await task.WaitAsync(timeout.Token);
@@ -33,11 +34,16 @@ public sealed class AccessRevokedHubTests(SqlServerFixture sql)
     {
         private readonly TaskCompletionSource _revoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly IDisposable _subscription;
+        private readonly IDisposable _snapshotSubscription;
 
         public Watch(HubConnection connection)
         {
             _subscription = connection.On("AccessRevoked", () => _revoked.TrySetResult());
+            // StartAsync returns when the handshake is done, which can be before the server has registered the
+            // connection. The snapshot is the last thing the server sends while connecting, so it marks "registered".
+            _snapshotSubscription = connection.On<System.Text.Json.JsonElement>("Snapshot", _ => _ready.TrySetResult());
             connection.Closed += _ =>
             {
                 _closed.TrySetResult();
@@ -45,11 +51,17 @@ public sealed class AccessRevokedHubTests(SqlServerFixture sql)
             };
         }
 
+        public Task Ready => _ready.Task;
+
         public Task Revoked => _revoked.Task;
 
         public Task Closed => _closed.Task;
 
-        public void Dispose() => _subscription.Dispose();
+        public void Dispose()
+        {
+            _subscription.Dispose();
+            _snapshotSubscription.Dispose();
+        }
     }
 
     [Fact]
@@ -68,6 +80,8 @@ public sealed class AccessRevokedHubTests(SqlServerFixture sql)
         using var graceWatch = new Watch(graceHub);
         await adaHub.StartAsync(Token);
         await graceHub.StartAsync(Token);
+        Assert.True(await WaitAsync(adaWatch.Ready), "the server never finished connecting Ada");
+        Assert.True(await WaitAsync(graceWatch.Ready), "the server never finished connecting Grace");
 
         api.GitHub!.RemoveFromOrganization("grace");
         api.Clock!.Advance(TimeSpan.FromMinutes(15));
@@ -101,6 +115,7 @@ public sealed class AccessRevokedHubTests(SqlServerFixture sql)
         await using var hub = api.CreateHubConnection(room.Code, room);
         using var watch = new Watch(hub);
         await hub.StartAsync(Token);
+        Assert.True(await WaitAsync(watch.Ready), "the server never finished connecting");
 
         api.GitHub!.RemoveFromOrganization("ada");
         using var attempt = await api.SignInAsync("ada", cancellationToken: Token);
@@ -120,6 +135,7 @@ public sealed class AccessRevokedHubTests(SqlServerFixture sql)
         await using var hub = api.CreateHubConnection(room.Code, room);
         using var watch = new Watch(hub);
         await hub.StartAsync(Token);
+        Assert.True(await WaitAsync(watch.Ready), "the server never finished connecting");
 
         api.Clock!.Advance(TimeSpan.FromMinutes(15));
         await using (var scope = api.Services.CreateAsyncScope())

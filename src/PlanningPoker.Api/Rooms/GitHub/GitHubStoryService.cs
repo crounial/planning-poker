@@ -72,6 +72,34 @@ internal sealed class GitHubStoryService(
     /// <summary>A stored copy older than this is checked again when the story is selected.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// The stored description of one GitHub story of the room, or null when the room has no such GitHub story. Reading
+    /// never calls GitHub. A story whose issue is gone or hidden has an empty body (the title stays).
+    /// </summary>
+    public async Task<StoryBodyResponse?> GetBodyAsync(Room room, Guid storyId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+
+        var story = await db.Stories
+            .AsNoTracking()
+            .Where(s => s.RoomId == room.Id && s.Id == storyId && s.Source == StorySource.GitHubIssue)
+            .Select(s => new { s.Id, s.HasBody, s.BodyVersion, s.BodyTruncated })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (story is null)
+        {
+            return null;
+        }
+
+        var html = story.HasBody
+            ? await db.StoryBodies
+                .AsNoTracking()
+                .Where(b => b.StoryId == storyId)
+                .Select(b => b.Html)
+                .SingleOrDefaultAsync(cancellationToken) ?? string.Empty
+            : string.Empty;
+        return new StoryBodyResponse(story.Id, story.BodyVersion, html, story.BodyTruncated);
+    }
+
     public async Task<GitHubStoryOutcome> AddAsync(
         Room room,
         Participant participant,
