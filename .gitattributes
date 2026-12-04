@@ -1,0 +1,18 @@
+# Normalize line endings so Windows and Linux checkouts are identical
+# (dotnet format and ESLint/Prettier both check them).
+* text=auto eol=lf
+
+# Windows-native files
+*.sln text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary

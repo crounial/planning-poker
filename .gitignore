@@ -1,0 +1,40 @@
+# --- .NET ---
+bin/
+obj/
+*.user
+*.suo
+*.userprefs
+.vs/
+.idea/
+*.DotSettings.user
+TestResults/
+*.trx
+coverage/
+artifacts/
+publish/
+
+# --- Secrets and local configuration (never commit) ---
+.env
+.env.*
+!.env.example
+secrets.json
+appsettings.*.local.json
+*.pfx
+*.pem
+*.key
+
+# --- Node / Angular ---
+node_modules/
+web/dist/
+web/.angular/
+web/coverage/
+web/out-tsc/
+npm-debug.log*
+.angular/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

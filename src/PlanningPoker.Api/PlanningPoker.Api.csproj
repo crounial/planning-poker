@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- Only an identifier; secrets themselves live outside the repo (dotnet user-secrets). -->
+    <UserSecretsId>c910172d-e546-41a4-8faf-4eb5f27e8ebc</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PlanningPoker.Domain\PlanningPoker.Domain.csproj" />
+    <ProjectReference Include="..\PlanningPoker.Infrastructure\PlanningPoker.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
