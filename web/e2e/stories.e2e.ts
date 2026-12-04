@@ -44,11 +44,13 @@ test('the facilitator can add two stories and the room estimates both', async ({
     await expect(grace.page.getByText('You are Grace (Voter)')).toBeVisible();
     await dismissToken(grace.page);
 
+    await ada.page.getByRole('button', { name: '+ New' }).click();
     await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
     await ada.page.getByRole('button', { name: 'Add story' }).click();
+    await expect(ada.page.getByRole('dialog')).toBeHidden();
     await expect(ada.page.locator('app-story-list').getByText('Login page')).toBeVisible();
     await expect(grace.page.locator('app-story-list').getByText('Login page')).toBeVisible();
-    await expect(grace.page.getByRole('button', { name: 'Add story' })).toHaveCount(0);
+    await expect(grace.page.getByRole('button', { name: '+ New' })).toHaveCount(0);
     await expect(
       ada.page.locator('app-board').getByRole('heading', { name: 'Story 1' }),
     ).toBeVisible();
@@ -58,11 +60,10 @@ test('the facilitator can add two stories and the room estimates both', async ({
     await grace.page.getByRole('button', { name: '5', exact: true }).click();
     await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.getByText('Consensus: everyone chose 5.')).toBeVisible();
-    await expect(
-      ada.page.locator('.stories').getByText('5', { exact: true }).first(),
-    ).toBeVisible();
+    await expect(ada.page.locator('.story-row .story-estimate').first()).toContainText('5');
     await shot(ada.page, 'stories-2-first-estimated');
 
+    await ada.page.locator('.story-row-main', { hasText: 'Login page' }).click();
     await ada.page.getByRole('button', { name: 'Estimate this story' }).click();
     await expect(
       ada.page.locator('app-board').getByRole('heading', { name: 'Login page' }),
@@ -72,8 +73,12 @@ test('the facilitator can add two stories and the room estimates both', async ({
     ).toBeVisible();
     await expect(ada.page.getByRole('button', { name: '5', exact: true })).toBeVisible();
     await expect(ada.page.getByText('0 of 2 have voted')).toBeVisible();
-    // The first story still shows its estimate in the list.
-    await expect(ada.page.locator('.stories li').first()).toContainText('5');
+    // The finished story moves to Completed and still shows its estimate there.
+    await expect(ada.page.locator('.story-row')).toHaveCount(1);
+    await ada.page.getByRole('tab', { name: /^Completed/ }).click();
+    await expect(ada.page.locator('.story-row').first()).toContainText('Story 1');
+    await expect(ada.page.locator('.story-row').first()).toContainText('5');
+    await ada.page.getByRole('tab', { name: /^Active/ }).click();
     await shot(ada.page, 'stories-3-second-current');
 
     await ada.page.getByRole('button', { name: '8', exact: true }).click();
@@ -81,8 +86,9 @@ test('the facilitator can add two stories and the room estimates both', async ({
     await ada.page.getByRole('button', { name: 'Flip cards' }).click();
     await expect(ada.page.getByText('Consensus: everyone chose 8.')).toBeVisible();
     await expect(grace.page.getByText('Consensus: everyone chose 8.')).toBeVisible();
-    await expect(ada.page.locator('.stories li').first()).toContainText('5');
-    await expect(ada.page.locator('.stories li').nth(1)).toContainText('8');
+    await ada.page.getByRole('tab', { name: /^All/ }).click();
+    await expect(ada.page.locator('.story-row').first()).toContainText('5');
+    await expect(ada.page.locator('.story-row').nth(1)).toContainText('8');
     await shot(ada.page, 'stories-4-both-estimated');
   } finally {
     await ada.context.close();

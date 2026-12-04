@@ -367,15 +367,13 @@ button:disabled {
   margin: 1rem 0;
 }
 
-.participants,
-.stories {
+.participants {
   list-style: none;
   padding: 0;
   margin: 0 0 1.5rem;
 }
 
-.participants li,
-.stories li {
+.participants li {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -384,55 +382,6 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   margin-bottom: 0.4rem;
-}
-
-.stories li {
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.story-main {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.story-title {
-  font-weight: 600;
-}
-
-.story-description {
-  margin: 0.2rem 0 0;
-  color: var(--muted);
-  font-size: 0.95rem;
-}
-
-.story-actions,
-.story-edit .actions,
-.story-add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.5rem;
-}
-
-.story-edit,
-.story-add {
-  flex-direction: column;
-}
-
-.story-edit label,
-.story-add label {
-  font-size: 0.9rem;
-}
-
-.story-list h3 {
-  margin: 0 0 0.4rem;
-  font-size: 1rem;
-}
-
-.stories li[aria-current='true'] {
-  border-color: var(--accent);
 }
 
 .role {
@@ -1277,4 +1226,249 @@ button.playing-card:disabled {
   .who-name {
     max-width: 6rem;
   }
+}
+
+/* Stories panel (redesign chunk 2) */
+.stories-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.stories-head h2 {
+  margin: 0;
+}
+
+.story-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.75rem;
+}
+
+.story-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.8rem;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 6px 6px 0 0;
+  font-weight: 600;
+}
+
+.story-tab[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.tab-badge {
+  min-width: 1.4rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 0.8rem;
+  line-height: 1.3rem;
+  text-align: center;
+}
+
+.story-empty {
+  padding: 0.75rem 0;
+}
+
+.story-viewport {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+.story-viewport .cdk-virtual-scroll-content-wrapper {
+  width: 100%;
+}
+
+.story-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 0.5rem 0 0.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.story-row.is-current {
+  box-shadow: inset 4px 0 0 var(--accent);
+  padding-left: 0.5rem;
+}
+
+.story-row.is-picked {
+  background: var(--bg);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.story-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2.5rem;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.story-handle:active {
+  cursor: grabbing;
+}
+
+.story-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: 0.1rem;
+  height: 100%;
+  padding: 0 0.4rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  font: inherit;
+}
+
+button.story-row-main:hover:not(:disabled) {
+  background: var(--bg);
+}
+
+.story-line,
+.story-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.story-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.story-line .you-tag {
+  flex: none;
+}
+
+.story-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.story-status {
+  flex: none;
+}
+
+.story-description {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.story-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+
+.story-toolbar-title {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* The row being dragged follows the pointer; a faint copy stays where it was. */
+.cdk-drag-preview {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 56px;
+  padding: 0 0.5rem 0 0.25rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+}
+
+.cdk-drag-placeholder {
+  opacity: 0.35;
+}
+
+.cdk-drag-animating,
+.story-viewport.cdk-drop-list-dragging .story-row:not(.cdk-drag-placeholder) {
+  transition: transform 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdk-drag-animating,
+  .story-viewport.cdk-drop-list-dragging .story-row:not(.cdk-drag-placeholder) {
+    transition: none;
+  }
+}
+
+/* Dialog for a new or edited story */
+.story-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 1rem 1.25rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.story-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.story-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.story-form h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.35rem;
+}
+
+.story-form .actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
 }

@@ -1,144 +1,199 @@
+@let snap = snapshot();
+@let picked = target();
+
 <section class="story-list" aria-labelledby="stories-heading">
-  <h2 id="stories-heading">Stories</h2>
+  <div class="stories-head">
+    <h2 id="stories-heading">Stories</h2>
+    @if (facilitator()) {
+      <button type="button" class="stories-new" (click)="openNew()" [disabled]="closed()">
+        + New
+      </button>
+    }
+  </div>
   @if (facilitator() && selectBlockedReason(); as reason) {
     <p class="deck-locked">{{ reason }}</p>
   }
 
-  @if (snapshot().stories.length === 0) {
-    <p class="hint">No stories yet.</p>
-  } @else {
-    <ol class="stories">
-      @for (story of snapshot().stories; track story.id; let index = $index) {
-        <li [attr.aria-current]="story.id === snapshot().currentStoryId ? 'true' : null">
-          @if (facilitator() && editingId() === story.id) {
-            <form class="story-edit" (submit)="saveEdit(story.id); $event.preventDefault()">
-              <label [attr.for]="'edit-title-' + story.id">Title</label>
-              <input
-                [id]="'edit-title-' + story.id"
-                type="text"
-                maxlength="200"
-                [ngModel]="editTitle()"
-                (ngModelChange)="editTitle.set($event)"
-                [ngModelOptions]="{ standalone: true }"
-                [readonly]="busy() || closed()"
-              />
-              <label [attr.for]="'edit-description-' + story.id">Description (optional)</label>
-              <textarea
-                [id]="'edit-description-' + story.id"
-                rows="2"
-                maxlength="4000"
-                [ngModel]="editDescription()"
-                (ngModelChange)="editDescription.set($event)"
-                [ngModelOptions]="{ standalone: true }"
-                [readonly]="busy() || closed()"
-              ></textarea>
-              <div class="actions">
-                <button type="submit" [disabled]="busy() || closed()">Save</button>
-                <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="busy()">
-                  Cancel
-                </button>
-              </div>
-            </form>
+  <div class="story-tabs" role="tablist" aria-label="Show stories">
+    @for (entry of tabs; track entry.id) {
+      <button
+        type="button"
+        role="tab"
+        class="story-tab"
+        [id]="'story-tab-' + entry.id"
+        aria-controls="story-panel"
+        [attr.aria-selected]="tab() === entry.id"
+        [attr.tabindex]="tab() === entry.id ? 0 : -1"
+        (click)="setTab(entry.id)"
+        (keydown)="tabKey($event)"
+      >
+        {{ entry.label }}
+        <span class="tab-badge">{{ counts()[entry.id] }}</span>
+      </button>
+    }
+  </div>
+
+  <div id="story-panel" role="tabpanel" [attr.aria-labelledby]="'story-tab-' + tab()">
+    @if (shown().length === 0) {
+      <p class="hint story-empty">
+        @if (snap.stories.length === 0) {
+          No stories yet.
+        } @else if (tab() === 'active') {
+          Nothing left to estimate.
+        } @else {
+          No completed stories yet.
+        }
+      </p>
+    } @else {
+      <cdk-virtual-scroll-viewport
+        class="story-viewport"
+        [itemSize]="rowHeight"
+        [minBufferPx]="rowHeight * 2"
+        [maxBufferPx]="rowHeight * 4"
+        [style.height.px]="viewportHeight()"
+        role="list"
+        tabindex="0"
+        aria-label="Stories"
+        cdkDropList
+        cdkDropListLockAxis="y"
+        [cdkDropListDisabled]="!canReorder()"
+        (cdkDropListDropped)="dropped($event)"
+      >
+        <div
+          *cdkVirtualFor="let story of shown(); let index = index; trackBy: trackId"
+          class="story-row"
+          role="listitem"
+          cdkDrag
+          [cdkDragData]="story.id"
+          [attr.aria-setsize]="shown().length"
+          [attr.aria-posinset]="index + 1"
+          [attr.aria-current]="story.id === snap.currentStoryId ? 'true' : null"
+          [class.is-current]="story.id === snap.currentStoryId"
+          [class.is-picked]="facilitator() && picked?.id === story.id"
+        >
+          @if (facilitator()) {
+            <button
+              type="button"
+              class="story-handle"
+              [attr.data-story-id]="story.id"
+              cdkDragHandle
+              [attr.aria-label]="'Reorder ' + story.title + ': drag, or press the up or down arrow'"
+              [disabled]="!canReorder()"
+              (keydown)="handleKey($event, story)"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path
+                  fill="currentColor"
+                  d="M9 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm9 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM9 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm9 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM9 18.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm9 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="story-row-main"
+              [attr.aria-pressed]="picked?.id === story.id"
+              [attr.title]="story.title"
+              (click)="pick(story)"
+            >
+              <ng-container *ngTemplateOutlet="rowContent; context: { $implicit: story }" />
+            </button>
           } @else {
-            <div class="story-main">
-              <span class="story-title">{{ story.title }}</span>
-              @if (story.id === snapshot().currentStoryId) {
-                <span class="you-tag">Current</span>
-              }
-              @if (story.finalEstimate) {
-                <span class="you-tag">{{ story.finalEstimate }}</span>
-              }
-              <span class="role">{{ story.status }}</span>
+            <div class="story-row-main" [attr.title]="story.title">
+              <ng-container *ngTemplateOutlet="rowContent; context: { $implicit: story }" />
             </div>
-            @if (story.description) {
-              <p class="story-description">{{ story.description }}</p>
-            }
-            @if (facilitator()) {
-              <div class="story-actions">
-                <button
-                  type="button"
-                  class="secondary"
-                  (click)="move(story.id, -1)"
-                  [disabled]="busy() || closed() || index === 0"
-                >
-                  Move up
-                </button>
-                <button
-                  type="button"
-                  class="secondary"
-                  (click)="move(story.id, 1)"
-                  [disabled]="busy() || closed() || index === snapshot().stories.length - 1"
-                >
-                  Move down
-                </button>
-                <button
-                  type="button"
-                  class="secondary"
-                  (click)="startEdit(story)"
-                  [disabled]="busy() || closed()"
-                >
-                  Edit
-                </button>
-                @if (story.id !== snapshot().currentStoryId) {
-                  <button
-                    type="button"
-                    class="secondary"
-                    (click)="select(story.id)"
-                    [disabled]="busy() || selectBlockedReason() !== null"
-                  >
-                    Estimate this story
-                  </button>
-                }
-                @if (story.status !== 'Revealed') {
-                  <button
-                    type="button"
-                    class="secondary"
-                    (click)="skip(story.id)"
-                    [disabled]="busy() || closed()"
-                  >
-                    Skip
-                  </button>
-                }
-              </div>
-            }
           }
-        </li>
+        </div>
+      </cdk-virtual-scroll-viewport>
+    }
+  </div>
+
+  <ng-template #rowContent let-story>
+    <span class="story-line">
+      <span class="story-title">{{ story.title }}</span>
+      @if (story.id === snap.currentStoryId) {
+        <span class="you-tag">Current</span>
       }
-    </ol>
+      @if (story.finalEstimate) {
+        <span class="you-tag story-estimate"
+          ><span class="visually-hidden">Estimate </span>{{ story.finalEstimate }}</span
+        >
+      }
+    </span>
+    <span class="story-meta">
+      <span class="story-status">{{ story.status }}</span>
+      @if (story.description) {
+        <span class="story-description"> · {{ story.description }}</span>
+      }
+    </span>
+  </ng-template>
+
+  @if (facilitator() && picked) {
+    <div class="story-toolbar" role="group" [attr.aria-label]="'Actions for ' + picked.title">
+      <span class="story-toolbar-title">{{ picked.title }}</span>
+      <button
+        type="button"
+        class="secondary"
+        (click)="move(picked.id, -1)"
+        [disabled]="!canReorder() || targetIndex() === 0"
+      >
+        Move up
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        (click)="move(picked.id, 1)"
+        [disabled]="!canReorder() || targetIndex() === shown().length - 1"
+      >
+        Move down
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        (click)="openEdit(picked)"
+        [disabled]="busy() || closed()"
+      >
+        Edit
+      </button>
+      @if (picked.id !== snap.currentStoryId) {
+        <button
+          type="button"
+          class="secondary"
+          (click)="select(picked.id)"
+          [disabled]="busy() || selectBlockedReason() !== null"
+        >
+          Estimate this story
+        </button>
+      }
+      @if (picked.status !== 'Revealed' && picked.status !== 'Skipped') {
+        <button
+          type="button"
+          class="secondary"
+          (click)="skip(picked.id)"
+          [disabled]="busy() || closed()"
+        >
+          Skip
+        </button>
+      }
+    </div>
   }
 
-  @if (facilitator()) {
-    <form class="story-add" (submit)="add(); $event.preventDefault()">
-      <h3>Add a story</h3>
-      <label for="new-story-title">Title</label>
-      <input
-        id="new-story-title"
-        type="text"
-        maxlength="200"
-        [ngModel]="addTitle()"
-        (ngModelChange)="addTitle.set($event)"
-        [ngModelOptions]="{ standalone: true }"
-        [readonly]="busy() || closed()"
-      />
-      <label for="new-story-description">Description (optional)</label>
-      <textarea
-        id="new-story-description"
-        rows="2"
-        maxlength="4000"
-        [ngModel]="addDescription()"
-        (ngModelChange)="addDescription.set($event)"
-        [ngModelOptions]="{ standalone: true }"
-        [readonly]="busy() || closed()"
-      ></textarea>
-      <button type="submit" [disabled]="busy() || closed()">Add story</button>
-    </form>
-  }
+  <p class="visually-hidden" role="status">{{ announcement() }}</p>
 
-  @if (problem().length > 0) {
+  @if (!dialogOpen() && problem().length > 0) {
     <div class="error" role="alert">
       @for (message of problem(); track message) {
         <p>{{ message }}</p>
       }
     </div>
+  }
+
+  @if (facilitator()) {
+    <app-story-dialog
+      [(open)]="dialogOpen"
+      [story]="editing()"
+      [busy]="busy()"
+      [problems]="problem()"
+      (saved)="saveStory($event)"
+    />
   }
 </section>

@@ -175,7 +175,7 @@ describe('RoomPage', () => {
     });
     await settleView();
 
-    expect(root.querySelector('.stories')?.textContent).toContain('Login page');
+    expect(root.querySelector('.story-viewport')?.textContent).toContain('Login page');
     expect(text(fixture)).not.toContain('No stories yet.');
   });
 

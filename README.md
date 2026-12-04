@@ -21,7 +21,7 @@ The design, data model, hosting estimates, and the chunk list are in [`docs/plan
 | Piece            | Version (pinned)                                                                          |
 | ---------------- | ----------------------------------------------------------------------------------------- |
 | .NET SDK         | 10.0.404 (LTS), pinned in `global.json`                                                   |
-| Angular          | 22.3.x (`web/`), Vitest unit tests, ESLint (`angular-eslint`)                             |
+| Angular          | 22.3.x (`web/`) with the Angular CDK (drag and drop, virtual scroll), Vitest unit tests, ESLint (`angular-eslint`) |
 | Node.js          | 26.14.0 LTS (`.nvmrc`)                                                                    |
 | Test runner      | xUnit v3 4.0.3 on Microsoft.Testing.Platform                                              |
 | EF Core          | 10.0.15 (`Microsoft.EntityFrameworkCore.SqlServer`), `dotnet-ef` 10.0.15                  |
@@ -463,7 +463,14 @@ status sidebar:
   is also written as text, so colour is never the only signal.
 - **Settings:** a dialog opened from the room header. The facilitator finds the deck, the round timer (start,
   pause, reset, duration) and the room history, export and Close room there; everyone else gets the history.
-- The stories list is unchanged for now; the next redesign chunks replace it (tabs, a New dialog, drag order).
+- **Stories panel (redesign chunk 2):** tabs **Active** (pending, voting, and the story on the board),
+  **Completed** (revealed or skipped) and **All**, each with a count. Rows are one fixed height with an accent bar
+  on the current story, and the list scrolls virtually (it is at most seven rows tall, and only the rows in view
+  are in the page), so a long backlog stays fast. The facilitator's **+ New** button opens a dialog for a new
+  story; **Edit** reuses it. Click a row to choose it, then **Move up / Move down**, **Edit**,
+  **Estimate this story** or **Skip**. Rows can also be dragged by their handle, and the handle takes the up and
+  down arrow keys. Dragging inside a tab keeps the stories the tab hides in place. Everyone else sees the list,
+  the tabs and the accent, read-only. Deleting a story and paging come with the API work in chunk 3.
 
 ## Themes and accessibility
 
@@ -615,7 +622,9 @@ web/src/app/join-form               join form (typed code, or the code from the 
 web/src/app/room                    room page (/r/<code>): participants and live status
 web/src/app/board                   the estimation board: cards, who has voted, reveal, result
 web/src/app/deck-picker             facilitator deck picker (Fibonacci, T-shirt, custom)
-web/src/app/story-list              room backlog: add, edit, reorder, skip, select current
+web/src/app/story-list              stories panel: tabs, virtual list, drag and Move buttons, skip, select current
+web/src/app/story-dialog            the New / Edit story dialog
+web/src/app/modal                   the directive that makes a native <dialog> modal (Settings and story dialogs)
 web/src/app/round-timer             room countdown: start, pause, reset; expiry notice only
 web/src/app/room-history            in-room history, CSV/JSON download, and close-room
 web/src/app/theme                   theme service (System / Light / Dark) and the header toggle

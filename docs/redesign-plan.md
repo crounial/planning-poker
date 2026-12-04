@@ -62,6 +62,8 @@ Both themes must meet WCAG AA (text 4.5:1, borders and status dots 3:1) and the 
 
 ## Chunks
 
+Status: chunks 1 and 2 are done; 3 and 4 are next.
+
 1. **Shell, cards, sidebar (no new API).** Two-column layout, playing-card grid, status banner and results,
    roster with status dots, Invite collapse, name + avatar in the header, compact theme control, Settings
    dialog (deck, timer, history/export/close), role-based visibility, narrow layout. Tests: Vitest for layout and

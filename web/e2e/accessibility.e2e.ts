@@ -86,10 +86,31 @@ for (const scheme of ['light', 'dark'] as const) {
       await closeSettings(grace.page);
 
       await ada.page.getByRole('button', { name: 'Re-vote' }).click();
+      await ada.page.getByRole('button', { name: '+ New' }).click();
+      await audit(ada.page, 'new story dialog');
       await ada.page.getByLabel('Title', { exact: true }).fill('Login page');
       await ada.page.getByRole('button', { name: 'Add story' }).click();
+      await expect(ada.page.getByRole('dialog')).toBeHidden();
       await expect(ada.page.locator('app-story-list').getByText('Login page')).toBeVisible();
       await audit(ada.page, 'backlog with two stories');
+
+      await ada.page.getByRole('tab', { name: /^Completed/ }).click();
+      await audit(ada.page, 'backlog, Completed tab');
+      await ada.page.getByRole('tab', { name: /^All/ }).click();
+      for (let i = 3; i <= 30; i++) {
+        const added = await ada.context.request.post(`/api/rooms/${code}/stories`, {
+          data: { title: `Story ${i}` },
+        });
+        expect(added.ok()).toBe(true);
+      }
+      await expect(ada.page.getByRole('tab', { name: /^All/ })).toContainText('30');
+      await audit(ada.page, 'backlog with 30 stories');
+      await ada.page
+        .locator('.story-viewport')
+        .evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+      await expect(ada.page.locator('.story-viewport').getByText('Story 30')).toBeVisible();
+      await audit(ada.page, 'backlog with 30 stories, scrolled to the end');
+      await audit(grace.page, 'voter, backlog with 30 stories');
 
       await openSettings(ada.page);
       await ada.page.getByRole('button', { name: 'Close room' }).click();

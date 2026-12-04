@@ -1,4 +1,9 @@
-<dialog #dialog class="settings-dialog" aria-labelledby="settings-heading" (close)="closed()">
+<dialog
+  class="settings-dialog"
+  aria-labelledby="settings-heading"
+  [appModal]="open()"
+  (dismissed)="close()"
+>
   <div class="settings-head">
     <h2 id="settings-heading">{{ isFacilitator() ? 'Settings' : 'Room history' }}</h2>
     <button type="button" class="secondary" (click)="close()">Done</button>

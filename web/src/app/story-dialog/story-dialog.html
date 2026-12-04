@@ -1,0 +1,51 @@
+<dialog
+  class="story-dialog"
+  aria-labelledby="story-dialog-heading"
+  [appModal]="open()"
+  (dismissed)="close()"
+>
+  @if (open()) {
+    <form class="story-form" (submit)="submit(); $event.preventDefault()">
+      <h2 id="story-dialog-heading">{{ story() ? 'Edit story' : 'New story' }}</h2>
+      <label for="story-title">Title</label>
+      <input
+        id="story-title"
+        type="text"
+        maxlength="200"
+        autocomplete="off"
+        [attr.aria-invalid]="invalid() ? 'true' : null"
+        [attr.aria-describedby]="invalid() ? 'story-dialog-error' : null"
+        [ngModel]="title()"
+        (ngModelChange)="title.set($event)"
+        [ngModelOptions]="{ standalone: true }"
+        [readonly]="busy()"
+      />
+      <label for="story-description">Description (optional)</label>
+      <textarea
+        id="story-description"
+        rows="4"
+        maxlength="4000"
+        [ngModel]="description()"
+        (ngModelChange)="description.set($event)"
+        [ngModelOptions]="{ standalone: true }"
+        [readonly]="busy()"
+      ></textarea>
+      @if (invalid() || problems().length > 0) {
+        <div class="error" role="alert" id="story-dialog-error">
+          @if (invalid(); as message) {
+            <p>{{ message }}</p>
+          }
+          @for (message of problems(); track message) {
+            <p>{{ message }}</p>
+          }
+        </div>
+      }
+      <div class="actions">
+        <button type="submit" [disabled]="busy()">
+          {{ story() ? 'Save story' : 'Add story' }}
+        </button>
+        <button type="button" class="secondary" (click)="close()">Cancel</button>
+      </div>
+    </form>
+  }
+</dialog>

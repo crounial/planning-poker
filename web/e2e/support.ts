@@ -6,10 +6,10 @@ const shotsDir = process.env['E2E_SHOTS_DIR'];
 
 export type Scheme = 'light' | 'dark';
 
-export async function shot(page: Page, name: string): Promise<void> {
+export async function shot(page: Page, name: string, fullPage = true): Promise<void> {
   if (shotsDir) {
     mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: join(shotsDir, `${name}.png`), fullPage: true });
+    await page.screenshot({ path: join(shotsDir, `${name}.png`), fullPage });
   }
 }
 
