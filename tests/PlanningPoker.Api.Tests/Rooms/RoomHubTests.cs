@@ -21,51 +21,55 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     // ------------------------------------------------------------- who may connect
 
     [Fact]
-    public async Task Connecting_without_a_valid_participant_token_is_refused_with_401()
+    public async Task Connecting_without_being_a_participant_of_the_room_is_refused_with_401()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var room = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
-        var other = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        using var stranger = api.CreateUser("Grace"); // signed in, but never joined
+        using var signedOut = api.CreateSignedOutClient();
+        var elsewhere = await ApiHarness.NewRoomAsync(stranger, cancellationToken: Token);
 
-        foreach (var (code, token) in new (string, string?)[]
+        foreach (var (code, user) in new (string, UserClient?)[]
         {
-            (room.Code, null),
-            (room.Code, "not-a-real-token"),
-            (room.Code, other.Token), // a participant of a different room
-            ("ZZZZZZ", room.Token), // no such room
+            (room.Code, null), // no cookie at all
+            (room.Code, signedOut), // cookies, but no session
+            (room.Code, stranger), // signed in, not in this room
+            ("ZZZZZZ", client), // no such room
+            (elsewhere.Code, client), // a room they are not in
         })
         {
-            await using var connection = api.CreateHubConnection(code, token);
+            await using var connection = api.CreateHubConnection(code, user);
             var ex = await Assert.ThrowsAsync<HttpRequestException>(() => connection.StartAsync(Token));
             Assert.Equal(HttpStatusCode.Unauthorized, ex.StatusCode);
         }
     }
 
     [Fact]
-    public async Task The_token_is_not_accepted_from_the_query_string()
+    public async Task Nothing_secret_is_accepted_from_the_query_string()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var room = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
+        using var anonymous = api.CreateSignedOutClient();
+        var sessionCookie = client.CookieHeader.Split("; ").Single(c => c.StartsWith("pp_session=", StringComparison.Ordinal))["pp_session=".Length..];
 
-        using var response = await client.PostAsync(
-            $"/hubs/room/negotiate?room={room.Code}&negotiateVersion=1&access_token={room.Token}", content: null, Token);
+        using var response = await anonymous.PostAsync(
+            $"/hubs/room/negotiate?room={room.Code}&negotiateVersion=1&access_token={sessionCookie}", content: null, Token);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Theory]
-    [InlineData(HttpTransportType.LongPolling, false)]
-    [InlineData(HttpTransportType.WebSockets, false)]
-    [InlineData(HttpTransportType.LongPolling, true)]
-    public async Task A_participant_receives_a_snapshot_when_connecting(HttpTransportType transport, bool bearer)
+    [InlineData(HttpTransportType.LongPolling)]
+    [InlineData(HttpTransportType.WebSockets)]
+    public async Task A_participant_receives_a_snapshot_when_connecting(HttpTransportType transport)
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
 
-        await using var connection = api.CreateHubConnection(ada.Code, ada.Token, transport, bearer);
+        await using var connection = api.CreateHubConnection(ada.Code, ada, transport);
         using var events = new Events(connection);
         await connection.StartAsync(Token);
 
@@ -82,16 +86,16 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_second_client_sees_a_participant_come_online_and_go_offline()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
 
-        await using var adaConnection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var adaConnection = api.CreateHubConnection(ada.Code, ada);
         using var adaEvents = new Events(adaConnection);
         await adaConnection.StartAsync(Token);
         await adaEvents.NextAsync<RoomSnapshot>("Snapshot");
 
-        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace);
         await graceConnection.StartAsync(Token);
         var online = await adaEvents.NextAsync<PresenceChange>("PresenceChanged", c => c.ParticipantId == grace.ParticipantId);
         Assert.True(online.IsConnected);
@@ -111,10 +115,10 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task Presence_is_stored_on_the_participant_and_cleared_when_they_return()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
 
-        await using var connection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var connection = api.CreateHubConnection(ada.Code, ada);
         using var events = new Events(connection);
         await connection.StartAsync(Token);
         await events.NextAsync<RoomSnapshot>("Snapshot");
@@ -137,19 +141,19 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_second_tab_does_not_repeat_the_online_event_and_the_participant_stays_online_until_the_last_tab_closes()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
 
-        await using var adaConnection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var adaConnection = api.CreateHubConnection(ada.Code, ada);
         using var adaEvents = new Events(adaConnection);
         await adaConnection.StartAsync(Token);
 
-        await using var tab1 = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var tab1 = api.CreateHubConnection(ada.Code, grace);
         await tab1.StartAsync(Token);
         await adaEvents.NextAsync<PresenceChange>("PresenceChanged", c => c.ParticipantId == grace.ParticipantId && c.IsConnected);
 
-        await using var tab2 = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var tab2 = api.CreateHubConnection(ada.Code, grace);
         await tab2.StartAsync(Token);
         await tab1.StopAsync(Token);
         await adaEvents.ExpectNoneAsync("PresenceChanged", c => ((PresenceChange)c).ParticipantId == grace.ParticipantId);
@@ -163,13 +167,13 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task Closing_a_tab_while_it_is_still_connecting_never_leaves_the_participant_online()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
 
         // Start and stop straight away, so some stops land while the server is still running OnConnectedAsync.
         for (var i = 0; i < 12; i++)
         {
-            await using var connection = api.CreateHubConnection(ada.Code, ada.Token);
+            await using var connection = api.CreateHubConnection(ada.Code, ada);
             await connection.StartAsync(Token);
             await connection.StopAsync(Token);
         }
@@ -195,14 +199,14 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_new_joiner_is_pushed_to_the_room_but_not_to_other_rooms()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var elsewhere = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
 
-        await using var adaConnection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var adaConnection = api.CreateHubConnection(ada.Code, ada);
         using var adaEvents = new Events(adaConnection);
         await adaConnection.StartAsync(Token);
-        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere.Token);
+        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere);
         using var otherEvents = new Events(otherConnection);
         await otherConnection.StartAsync(Token);
 
@@ -220,15 +224,16 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_rejected_join_pushes_nothing()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
-        await using var connection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var connection = api.CreateHubConnection(ada.Code, ada);
         using var events = new Events(connection);
         await connection.StartAsync(Token);
 
-        using var duplicate = await ApiHarness.JoinAsync(client, ada.Code, new { displayName = "Ada" }, Token);
+        // Rejoining as yourself resumes your seat: nobody new arrives, so nothing is pushed.
+        using var resumed = await ApiHarness.JoinAsync(client, ada.Code, new { }, Token);
 
-        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
         await events.ExpectNoneAsync("ParticipantJoined");
     }
 
@@ -236,13 +241,13 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_late_client_sees_everyone_who_joined_and_who_is_online_in_its_snapshot()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
-        await using var adaConnection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var adaConnection = api.CreateHubConnection(ada.Code, ada);
         await adaConnection.StartAsync(Token);
 
-        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace);
         using var graceEvents = new Events(graceConnection);
         await graceConnection.StartAsync(Token);
 
@@ -258,10 +263,10 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_vote_is_pushed_to_the_room_as_who_voted_and_never_which_card()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
-        await using var adaConnection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var adaConnection = api.CreateHubConnection(ada.Code, ada);
         using var adaEvents = new Events(adaConnection);
         await adaConnection.StartAsync(Token);
         await adaEvents.NextAsync<RoomSnapshot>("Snapshot");
@@ -283,15 +288,15 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task The_reveal_is_pushed_to_everyone_in_the_room_with_every_card()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var elsewhere = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
-        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace);
         using var graceEvents = new Events(graceConnection);
         await graceConnection.StartAsync(Token);
         await graceEvents.NextAsync<RoomSnapshot>("Snapshot");
-        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere.Token);
+        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere);
         using var otherEvents = new Events(otherConnection);
         await otherConnection.StartAsync(Token);
         using var adaClient = api.CreateClientFor(ada);
@@ -313,7 +318,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_client_that_connects_mid_round_gets_who_has_voted_and_its_own_card_but_not_others()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         using var adaClient = api.CreateClientFor(ada);
@@ -321,7 +326,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
         (await ApiHarness.VoteAsync(graceClient, ada.Code, "8", Token)).EnsureSuccessStatusCode();
 
-        await using var connection = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var connection = api.CreateHubConnection(ada.Code, grace);
         using var events = new Events(connection);
         await connection.StartAsync(Token);
         var snapshot = await events.NextAsync<RoomSnapshot>("Snapshot");
@@ -335,13 +340,13 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_client_that_connects_after_the_reveal_gets_the_result_in_its_snapshot()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
         (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
         (await ApiHarness.RevealAsync(adaClient, ada.Code, Token)).EnsureSuccessStatusCode();
 
-        await using var connection = api.CreateHubConnection(ada.Code, ada.Token);
+        await using var connection = api.CreateHubConnection(ada.Code, ada);
         using var events = new Events(connection);
         await connection.StartAsync(Token);
         var snapshot = await events.NextAsync<RoomSnapshot>("Snapshot");
@@ -356,7 +361,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task Starting_the_api_clears_connected_flags_left_by_a_previous_process()
     {
         await using var first = await ApiHarness.StartAsync(sql);
-        using var client = first.CreateClient();
+        using var client = first.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         await using (var db = first.CreateDbContext())
         {
@@ -377,13 +382,13 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_revote_is_pushed_to_everyone_in_the_room_and_a_later_snapshot_is_a_fresh_round()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var elsewhere = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
-        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace);
         using var graceEvents = new Events(graceConnection);
-        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere.Token);
+        await using var otherConnection = api.CreateHubConnection(elsewhere.Code, elsewhere);
         using var otherEvents = new Events(otherConnection);
         await graceConnection.StartAsync(Token);
         await otherConnection.StartAsync(Token);
@@ -401,7 +406,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         Assert.Equal(2, reset.Round);
         await otherEvents.ExpectNoneAsync("RoundReset");
 
-        await using var fresh = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var fresh = api.CreateHubConnection(ada.Code, grace);
         using var freshEvents = new Events(fresh);
         await fresh.StartAsync(Token);
         var snapshot = await freshEvents.NextAsync<RoomSnapshot>("Snapshot");
@@ -416,10 +421,10 @@ public sealed class RoomHubTests(SqlServerFixture sql)
     public async Task A_deck_change_is_pushed_to_the_room_with_the_new_cards()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
-        await using var graceConnection = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceConnection = api.CreateHubConnection(ada.Code, grace);
         using var graceEvents = new Events(graceConnection);
         await graceConnection.StartAsync(Token);
         await graceEvents.NextAsync<RoomSnapshot>("Snapshot");
@@ -439,7 +444,7 @@ public sealed class RoomHubTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

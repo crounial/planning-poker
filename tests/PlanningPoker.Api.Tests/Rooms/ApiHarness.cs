@@ -1,14 +1,18 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using PlanningPoker.Api.Auth;
 using PlanningPoker.Api.Rooms;
 using PlanningPoker.Api.Tests.Auth;
 using PlanningPoker.Api.Tests.Persistence;
@@ -28,11 +32,22 @@ internal sealed class ApiHarness : IAsyncDisposable
 
     private readonly WebApplicationFactory<Program> _factory;
 
-    private ApiHarness(WebApplicationFactory<Program> factory, string connectionString)
+    private ApiHarness(
+        WebApplicationFactory<Program> factory,
+        string connectionString,
+        FakeGitHub? github,
+        ManualTimeProvider? clock)
     {
         _factory = factory;
         ConnectionString = connectionString;
+        GitHub = github;
+        Clock = clock;
     }
+
+    /// <summary>The fake GitHub every Development host is wired to. Null for Production hosts (they only get fake settings).</summary>
+    public FakeGitHub? GitHub { get; }
+
+    public ManualTimeProvider? Clock { get; }
 
     public string ConnectionString { get; }
 
@@ -42,9 +57,35 @@ internal sealed class ApiHarness : IAsyncDisposable
         SqlServerFixture sql,
         string environment = "Development",
         IReadOnlyDictionary<string, string?>? settings = null,
-        Action<IWebHostBuilder>? configure = null)
+        Action<IWebHostBuilder>? configure = null,
+        bool manualClock = false,
+        bool withPrivateKey = true,
+        Action<IServiceCollection>? services = null,
+        bool? fakeGitHub = null)
     {
-        return Start(await sql.CreateMigratedDatabaseAsync(), environment, settings, configure);
+        ArgumentNullException.ThrowIfNull(sql);
+        return Start(
+            await sql.CreateMigratedDatabaseAsync(),
+            environment,
+            settings,
+            configure,
+            manualClock,
+            withPrivateKey,
+            services,
+            fakeGitHub ?? environment == "Development");
+    }
+
+    /// <summary>Takes this host's database offline, as if it had gone away after people signed in.</summary>
+    public async Task TakeDatabaseOfflineAsync(CancellationToken cancellationToken)
+    {
+        var master = new SqlConnectionStringBuilder(ConnectionString);
+        var name = master.InitialCatalog;
+        master.InitialCatalog = "master";
+        await using var connection = new SqlConnection(master.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"ALTER DATABASE [{name}] SET OFFLINE WITH ROLLBACK IMMEDIATE";
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>An API whose connection string points at a database that does not exist (login fails).</summary>
@@ -64,15 +105,23 @@ internal sealed class ApiHarness : IAsyncDisposable
     /// <summary>A second API process-in-miniature over a database that already exists (for restart behaviour).</summary>
     public static ApiHarness StartOn(string connectionString, string environment = "Development")
     {
-        return Start(connectionString, environment);
+        return Start(connectionString, environment, fakeGitHub: environment == "Development");
     }
 
     private static ApiHarness Start(
         string connectionString,
         string environment,
         IReadOnlyDictionary<string, string?>? settings = null,
-        Action<IWebHostBuilder>? configure = null)
+        Action<IWebHostBuilder>? configure = null,
+        bool manualClock = false,
+        bool withPrivateKey = true,
+        Action<IServiceCollection>? services = null,
+        bool fakeGitHub = false)
     {
+        // Rooms need a signed-in person, so every Development host talks to its own fake GitHub (nothing leaves the
+        // process). Production hosts only get placeholder settings: their tests are about start-up and headers.
+        var clock = manualClock ? new ManualTimeProvider(DateTimeOffset.UtcNow) : null;
+        var github = fakeGitHub ? new FakeGitHub(clock) : null;
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
@@ -86,12 +135,26 @@ internal sealed class ApiHarness : IAsyncDisposable
                     [$"ConnectionStrings:{DependencyInjection.ConnectionStringName}"] = connectionString,
                     ["Security:RequireHttps"] = "false",
                 };
-                if (environment == "Production")
+                if (environment == "Production" && !fakeGitHub)
                 {
                     // Production refuses to start without a complete GitHub setup; give it fake values.
                     foreach (var (key, value) in GitHubTestSettings.ForProduction())
                     {
                         values[key] = value;
+                    }
+                }
+
+                if (github is not null)
+                {
+                    values["GitHub:Organization"] = FakeGitHub.Organization;
+                    values["GitHub:ClientId"] = FakeGitHub.ClientId;
+                    values["GitHub:ClientSecret"] = FakeGitHub.ClientSecret;
+                    values["GitHub:AuthorizeEndpoint"] = new Uri(FakeGitHub.Origin, "login/oauth/authorize").AbsoluteUri;
+                    values["GitHub:TokenEndpoint"] = new Uri(FakeGitHub.Origin, "login/oauth/access_token").AbsoluteUri;
+                    values["GitHub:ApiBaseUrl"] = FakeGitHub.Origin.AbsoluteUri;
+                    if (withPrivateKey)
+                    {
+                        values["GitHub:PrivateKey"] = github.PrivateKeyPem;
                     }
                 }
 
@@ -102,9 +165,44 @@ internal sealed class ApiHarness : IAsyncDisposable
 
                 configuration.AddInMemoryCollection(values);
             });
+            if (github is not null)
+            {
+                builder.ConfigureTestServices(collection =>
+                {
+                    collection.Configure<OAuthOptions>(AuthSetup.GitHubScheme, options => options.BackchannelHttpHandler = github.AsHandler());
+                    collection.AddHttpClient(GitHubApiClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(github.AsHandler);
+                    if (clock is not null)
+                    {
+                        collection.AddSingleton<TimeProvider>(clock);
+                    }
+
+                    services?.Invoke(collection);
+                });
+            }
+
             configure?.Invoke(builder);
         });
-        return new ApiHarness(factory, connectionString);
+        return new ApiHarness(factory, connectionString, github, clock);
+    }
+
+    /// <summary>Walks the browser flow without a browser: start, "approve on GitHub", callback. The client keeps its cookies.</summary>
+    public async Task<SignInAttempt> SignInAsync(
+        string login,
+        string returnUrl = "/",
+        HttpClient? client = null,
+        CancellationToken cancellationToken = default)
+    {
+        client ??= CreateClient(handleCookies: true);
+        var start = await client.GetAsync(new Uri($"/api/auth/github/login?returnUrl={Uri.EscapeDataString(returnUrl)}", UriKind.Relative), cancellationToken);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, start.StatusCode);
+        var authorize = start.Headers.Location!;
+        var query = GitHubHost.ParseQuery(authorize);
+        var code = GitHub!.IssueCode(login, query["code_challenge"]);
+        var callback = await client.GetAsync(
+            new Uri($"/api/auth/github/callback?code={Uri.EscapeDataString(code)}&state={Uri.EscapeDataString(query["state"])}", UriKind.Relative),
+            cancellationToken);
+        start.Dispose();
+        return new SignInAttempt(client, callback, authorize, code, query["state"]);
     }
 
     public HttpClient CreateClient(bool handleCookies = false, Uri? baseAddress = null)
@@ -118,43 +216,94 @@ internal sealed class ApiHarness : IAsyncDisposable
     }
 
     /// <summary>
-    /// A hub client for <c>/hubs/room</c> that talks to the in-process server. The credential is sent the way a
-    /// browser (cookie) or another client (bearer) would; pass null to connect without one.
+    /// A client for one signed-in person, named as GitHub names them (so <paramref name="name"/> is also what rooms
+    /// call them). It signs in with the fake GitHub on its first request, keeps its cookies, and sends the
+    /// anti-forgery header on every unsafe call, as the browser app does.
+    /// </summary>
+    public UserClient CreateUser(string name, Uri? baseAddress = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var login = name.Trim().ToLowerInvariant().Replace(' ', '-');
+        GitHub!.EnsureUser(login, name.Trim());
+        return NewUserClient(login, baseAddress);
+    }
+
+    /// <summary>A client signed in as an account that already exists (its profile name is left as it is).</summary>
+    public UserClient CreateSignedInAs(string login)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(login);
+        return NewUserClient(login);
+    }
+
+    /// <summary>A client for the person behind <paramref name="session"/> (a fresh sign-in as the same GitHub account).</summary>
+    public UserClient CreateClientFor(ParticipantSessionResponse session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        using var db = CreateDbContext();
+        var login = db.Participants
+            .Where(p => p.Id == session.ParticipantId)
+            .Select(p => p.User!.Login)
+            .Single();
+        return NewUserClient(login);
+    }
+
+    /// <summary>A client with cookies and the anti-forgery header but no sign-in.</summary>
+    public UserClient CreateSignedOutClient() => NewUserClient(login: null);
+
+    private UserClient NewUserClient(string? login, Uri? address = null)
+    {
+        var baseAddress = address ?? new Uri("http://localhost");
+        var cookies = new System.Net.CookieContainer();
+        var session = new SessionHandler(GitHub, login, baseAddress)
+        {
+            InnerHandler = new CookieContainerHandler(cookies) { InnerHandler = _factory.Server.CreateHandler() },
+        };
+        return new UserClient(session, cookies, baseAddress);
+    }
+
+    /// <summary>
+    /// A hub client for <c>/hubs/room</c> that talks to the in-process server as the person behind
+    /// <paramref name="session"/> (their session cookie is sent); pass null to connect without one.
     /// </summary>
     public HubConnection CreateHubConnection(
         string code,
-        string? token,
-        HttpTransportType transport = HttpTransportType.LongPolling,
-        bool bearer = false)
+        ParticipantSessionResponse? session,
+        HttpTransportType transport = HttpTransportType.LongPolling)
+    {
+        return CreateHubConnection(code, session is null ? null : CreateClientFor(session), transport);
+    }
+
+    /// <summary>A hub client acting as the given signed-in person.</summary>
+    public HubConnection CreateHubConnection(
+        string code,
+        UserClient? user,
+        HttpTransportType transport = HttpTransportType.LongPolling)
     {
         var server = _factory.Server;
-        (string Name, string Value)? credential = token is null
-            ? null
-            : bearer ? ("Authorization", $"Bearer {token}") : ("Cookie", $"pp_{code}={token}");
         return new HubConnectionBuilder()
             .WithUrl(
                 new Uri(server.BaseAddress, $"/hubs/room?room={code}"),
                 options =>
                 {
                     options.Transports = transport;
-                    options.HttpMessageHandlerFactory = _ => server.CreateHandler();
-                    options.WebSocketFactory = (context, cancellationToken) =>
+                    options.HttpMessageHandlerFactory = _ => new CookieAttachingHandler(user, server.CreateHandler());
+                    options.WebSocketFactory = async (context, cancellationToken) =>
                     {
+                        if (user is not null)
+                        {
+                            await user.EnsureReadyAsync(cancellationToken);
+                        }
+
                         var socketClient = server.CreateWebSocketClient();
                         socketClient.ConfigureRequest = request =>
                         {
-                            if (credential is { } header)
+                            if (user?.CookieHeader is { Length: > 0 } cookie)
                             {
-                                request.Headers[header.Name] = header.Value;
+                                request.Headers["Cookie"] = cookie;
                             }
                         };
-                        return new ValueTask<System.Net.WebSockets.WebSocket>(
-                            socketClient.ConnectAsync(context.Uri, cancellationToken));
+                        return await socketClient.ConnectAsync(context.Uri, cancellationToken);
                     };
-                    if (credential is { } header)
-                    {
-                        options.Headers[header.Name] = header.Value;
-                    }
                 })
             .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
             .Build();
@@ -167,7 +316,7 @@ internal sealed class ApiHarness : IAsyncDisposable
         object? body = null,
         CancellationToken cancellationToken = default)
     {
-        body ??= new { name = "Sprint planning", displayName = "Ada" };
+        body ??= new { name = "Sprint planning" };
         return await client.PostAsJsonAsync("/api/rooms", body, Json, cancellationToken);
     }
 
@@ -186,7 +335,7 @@ internal sealed class ApiHarness : IAsyncDisposable
         return value ?? throw new InvalidOperationException("Response body was empty.");
     }
 
-    /// <summary>Creates a room as a new facilitator and returns its session.</summary>
+    /// <summary>Creates a room as the signed-in caller (the facilitator) and returns their participant.</summary>
     public static async Task<ParticipantSessionResponse> NewRoomAsync(
         HttpClient client,
         object? body = null,
@@ -195,15 +344,6 @@ internal sealed class ApiHarness : IAsyncDisposable
         using var response = await CreateRoomAsync(client, body, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await ReadAsync<ParticipantSessionResponse>(response, cancellationToken);
-    }
-
-    /// <summary>A client that acts as one participant, sending their token as a bearer credential.</summary>
-    public HttpClient CreateClientFor(ParticipantSessionResponse session)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        var client = CreateClient();
-        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", session.Token);
-        return client;
     }
 
     public static Task<HttpResponseMessage> VoteAsync(
@@ -345,6 +485,7 @@ internal sealed class ApiHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _factory.DisposeAsync();
+        GitHub?.Dispose();
     }
 
     public async Task CloseRoomAsync(string code, CancellationToken cancellationToken)
@@ -353,5 +494,124 @@ internal sealed class ApiHarness : IAsyncDisposable
         await db.Rooms.Where(r => r.Code == code).ExecuteUpdateAsync(
             s => s.SetProperty(r => r.Status, RoomStatus.Closed).SetProperty(r => r.ClosedAt, DateTimeOffset.UtcNow),
             cancellationToken);
+    }
+}
+
+/// <summary>One signed-in person's HTTP client (see <see cref="ApiHarness.CreateUser"/>).</summary>
+internal sealed class UserClient : HttpClient
+{
+    private readonly SessionHandler _session;
+    private readonly System.Net.CookieContainer _cookies;
+    private readonly Uri _baseAddress;
+
+    public UserClient(SessionHandler session, System.Net.CookieContainer cookies, Uri baseAddress)
+        : base(session)
+    {
+        _session = session;
+        _cookies = cookies;
+        _baseAddress = baseAddress;
+        BaseAddress = baseAddress;
+    }
+
+    /// <summary>The Cookie header this person's browser would send now.</summary>
+    public string CookieHeader => _cookies.GetCookieHeader(_baseAddress);
+
+    /// <summary>Signs in (if not yet) so <see cref="CookieHeader"/> is complete.</summary>
+    public Task EnsureReadyAsync(CancellationToken cancellationToken) => _session.EnsureAsync(cancellationToken);
+
+    /// <summary>The anti-forgery token this client sends, for tests that build raw requests.</summary>
+    public string? CsrfToken => _session.CsrfToken;
+}
+
+/// <summary>Signs in on first use and adds the anti-forgery header to unsafe requests.</summary>
+internal sealed class SessionHandler(FakeGitHub? github, string? login, Uri baseAddress) : DelegatingHandler
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private bool _ready;
+
+    public string? CsrfToken { get; private set; }
+
+    public async Task EnsureAsync(CancellationToken cancellationToken)
+    {
+        if (_ready)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_ready)
+            {
+                return;
+            }
+
+            if (login is not null)
+            {
+                await SignInAsync(cancellationToken);
+            }
+
+            using var me = await base.SendAsync(new HttpRequestMessage(HttpMethod.Get, new Uri(baseAddress, "/api/auth/me")), cancellationToken);
+            CsrfToken = me.Headers.TryGetValues("Set-Cookie", out var cookies)
+                ? cookies.Select(c => c.Split(';')[0]).FirstOrDefault(c => c.StartsWith("XSRF-TOKEN=", StringComparison.Ordinal))?["XSRF-TOKEN=".Length..]
+                : null;
+            _ready = true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        await EnsureAsync(cancellationToken);
+        if (request.Method != HttpMethod.Get && request.Method != HttpMethod.Head && CsrfToken is not null
+            && !request.Headers.Contains(AuthSetup.CsrfHeaderName))
+        {
+            request.Headers.Add(AuthSetup.CsrfHeaderName, CsrfToken);
+        }
+
+        return await base.SendAsync(request, cancellationToken);
+    }
+
+    private async Task SignInAsync(CancellationToken cancellationToken)
+    {
+        using var start = await base.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, new Uri(baseAddress, "/api/auth/github/login?returnUrl=%2F")),
+            cancellationToken);
+        var authorize = start.Headers.Location ?? throw new InvalidOperationException("Sign-in did not redirect to GitHub.");
+        var query = GitHubHost.ParseQuery(authorize);
+        var code = github!.IssueCode(login!, query["code_challenge"]);
+        using var callback = await base.SendAsync(
+            new HttpRequestMessage(
+                HttpMethod.Get,
+                new Uri(baseAddress, $"/api/auth/github/callback?code={Uri.EscapeDataString(code)}&state={Uri.EscapeDataString(query["state"])}")),
+            cancellationToken);
+        if (callback.StatusCode != System.Net.HttpStatusCode.Redirect)
+        {
+            throw new InvalidOperationException($"Sign-in as {login} ended with {(int)callback.StatusCode}.");
+        }
+    }
+}
+
+/// <summary>Adds the person's current session cookie to every request of a hub connection that goes over HTTP.</summary>
+internal sealed class CookieAttachingHandler(UserClient? user, HttpMessageHandler inner) : DelegatingHandler(inner)
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (user is not null)
+        {
+            await user.EnsureReadyAsync(cancellationToken);
+            if (user.CookieHeader is { Length: > 0 } cookie)
+            {
+                request.Headers.Remove("Cookie");
+                request.Headers.Add("Cookie", cookie);
+            }
+        }
+
+        return await base.SendAsync(request, cancellationToken);
     }
 }

@@ -19,7 +19,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_new_room_has_story_1_open_for_voting_with_the_deck_and_nobody_voted()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
 
         var snapshot = await SnapshotAsync(api, ada);
@@ -39,7 +39,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Voting_returns_204_and_shows_only_that_you_voted_to_everyone_else()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
 
@@ -64,12 +64,12 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_hidden_card_never_appears_in_anyone_elses_payload()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         // Unusual labels so a leak cannot hide among other numbers. The labels are in the deck listing, which is
         // public, so what must not change is how often they appear once someone has voted.
         var ada = await ApiHarness.NewRoomAsync(
             client,
-            new { name = "Hidden", displayName = "Ada", deckKind = "Custom", customDeck = new[] { "Xyzzy", "Plugh" } },
+            new { name = "Hidden", deckKind = "Custom", customDeck = new[] { "Xyzzy", "Plugh" } },
             Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var before = await RawSnapshotAsync(api, grace);
@@ -84,7 +84,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
         foreach (var participant in json.RootElement.GetProperty("participants").EnumerateArray())
         {
             Assert.Equal(
-                ["displayName", "hasVoted", "id", "isConnected", "joinedAt", "role", "voteLatencySeconds"],
+                ["avatarUrl", "displayName", "hasVoted", "id", "isConnected", "joinedAt", "login", "role", "voteLatencySeconds"],
                 participant.EnumerateObject().Select(o => o.Name).Order(StringComparer.Ordinal));
         }
 
@@ -96,7 +96,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Voting_again_replaces_the_card_and_stores_the_number()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
 
@@ -113,7 +113,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_non_numeric_card_is_stored_without_a_number()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
 
@@ -129,7 +129,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Card_labels_match_ignoring_case_and_are_stored_as_the_deck_spells_them()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(
             client, new { name = "Shirts", displayName = "Ada", deckKind = "TShirt" }, Token);
         using var adaClient = api.CreateClientFor(ada);
@@ -148,7 +148,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_card_outside_the_deck_is_rejected_with_400(string card)
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
 
@@ -167,7 +167,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_missing_card_is_rejected_with_400(string? card)
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
 
@@ -180,7 +180,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task An_observer_cannot_vote()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace", ParticipantRole.Observer);
         using var graceClient = api.CreateClientFor(grace);
@@ -196,10 +196,11 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Voting_needs_a_participant_token_and_a_real_room()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
 
-        using var anonymous = await ApiHarness.VoteAsync(client, ada.Code, "5", Token);
+        using var signedOut = api.CreateSignedOutClient();
+        using var anonymous = await ApiHarness.VoteAsync(signedOut, ada.Code, "5", Token);
         using var adaClient = api.CreateClientFor(ada);
         using var unknownRoom = await ApiHarness.VoteAsync(adaClient, "ZZZZZZ", "5", Token);
 
@@ -208,24 +209,24 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     }
 
     [Fact]
-    public async Task A_token_from_another_room_cannot_vote_here()
+    public async Task A_participant_of_another_room_cannot_vote_here()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
-        var other = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
-        using var otherClient = api.CreateClientFor(other);
+        using var otherClient = api.CreateUser("Grace");
+        await ApiHarness.NewRoomAsync(otherClient, cancellationToken: Token);
 
         using var response = await ApiHarness.VoteAsync(otherClient, ada.Code, "5", Token);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [Fact]
     public async Task Votes_and_reveals_are_refused_in_a_closed_room()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
         (await ApiHarness.VoteAsync(adaClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
@@ -244,7 +245,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Only_the_facilitator_can_reveal()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         using var graceClient = api.CreateClientFor(grace);
@@ -262,7 +263,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Revealing_with_no_votes_is_refused()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var adaClient = api.CreateClientFor(ada);
 
@@ -277,7 +278,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Reveal_returns_every_card_with_average_median_and_distribution()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var linus = await JoinAsync(api, ada.Code, "Linus");
@@ -303,7 +304,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Everyone_sees_the_same_result_after_the_reveal_including_late_openers()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         await VoteAllAsync(api, ada.Code, (ada, "5"), (grace, "8"));
@@ -325,7 +326,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_unanimous_numeric_card_is_stored_as_the_stories_estimate()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         await VoteAllAsync(api, ada.Code, (ada, "5"), (grace, "5"));
@@ -349,7 +350,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Without_an_agreed_number_the_stories_estimate_stays_empty(string a, string b)
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         await VoteAllAsync(api, ada.Code, (ada, a), (grace, b));
@@ -367,7 +368,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_deck_without_numbers_reveals_without_an_average()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(
             client, new { name = "Shirts", displayName = "Ada", deckKind = "TShirt" }, Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
@@ -387,7 +388,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Revealing_twice_and_voting_after_the_reveal_are_both_refused_and_change_nothing()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         await VoteAllAsync(api, ada.Code, (ada, "5"));
@@ -412,7 +413,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task Votes_and_the_revealed_result_survive_a_restart()
     {
         await using var first = await ApiHarness.StartAsync(sql);
-        using var client = first.CreateClient();
+        using var client = first.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(first, ada.Code, "Grace");
         await VoteAllAsync(first, ada.Code, (ada, "5"), (grace, "5"));
@@ -432,7 +433,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
     public async Task A_vote_racing_the_reveal_is_either_in_the_result_or_refused_never_added_afterwards()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var voters = new List<ParticipantSessionResponse>();
         for (var i = 0; i < 8; i++)
@@ -481,7 +482,7 @@ public sealed class VotingApiTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

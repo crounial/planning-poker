@@ -43,9 +43,8 @@ internal static class AuthEndpoints
                 "Always 200 when there is no session. 403 (problem type not-an-org-member) once when the person was removed from the organization; the session cookie is cleared by that answer.");
 
         group.MapPost("/logout", LogoutAsync)
-            .AddEndpointFilter<AntiforgeryFilter>()
             .WithName("Logout")
-            .WithSummary("End the session. Needs the X-XSRF-TOKEN header.");
+            .WithSummary("End the session. Like every POST it needs the X-XSRF-TOKEN header.");
 
         // The page for refused sign-ins. It answers 403 with the Angular shell (or a plain page when the app is not
         // served from here, as in development, where the Angular dev server serves this route itself).
@@ -152,28 +151,5 @@ internal static class AuthEndpoints
         await http.Response.WriteAsync(
             "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Access denied</title>"
             + "<body><h1>Access denied</h1><p>This app is only for members of the organization.</p></body></html>");
-    }
-
-    private sealed class AntiforgeryFilter(IAntiforgery antiforgery) : IEndpointFilter
-    {
-        public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-        {
-            ArgumentNullException.ThrowIfNull(context);
-            ArgumentNullException.ThrowIfNull(next);
-
-            try
-            {
-                await antiforgery.ValidateRequestAsync(context.HttpContext);
-            }
-            catch (AntiforgeryValidationException)
-            {
-                return Results.Problem(
-                    title: "Invalid or missing CSRF token",
-                    detail: "Send the XSRF-TOKEN cookie's value in the X-XSRF-TOKEN header.",
-                    statusCode: StatusCodes.Status400BadRequest);
-            }
-
-            return await next(context);
-        }
     }
 }

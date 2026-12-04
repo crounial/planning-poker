@@ -14,7 +14,7 @@ internal static class RoomEndpoints
 
         var group = app.MapGroup("/api/rooms").WithTags("Rooms");
 
-        // Responses carry tokens or room state: never cache them.
+        // Responses carry room state for one signed-in person: never cache them.
         group.AddEndpointFilter(async (context, next) =>
         {
             context.HttpContext.Response.Headers.CacheControl = "no-store";
@@ -24,22 +24,30 @@ internal static class RoomEndpoints
         group.MapPost("/", CreateRoomAsync)
             .RequireRateLimiting(HostingSetup.CreateRoomPolicy)
             .WithName("CreateRoom")
-            .WithSummary("Create a room and become its facilitator.")
+            .WithSummary("Create a room and become its facilitator (needs a GitHub sign-in).")
             .WithDescription(
-                "Returns the join code and the facilitator token once. The token is also set as an HTTP-only cookie.");
+                "Returns the join code. Who you are comes from the sign-in session; the display name is your GitHub name (else login).");
 
         group.MapPost("/{code}/join", JoinRoomAsync)
             .WithName("JoinRoom")
-            .WithSummary("Join a room by code with a display name.")
+            .WithSummary("Join a room by code as a voter or observer (needs a GitHub sign-in).")
             .WithDescription(
-                "Returns a participant token once and sets it as an HTTP-only cookie. "
-                + "Display names are unique within a room (case-insensitive).");
+                "201 for a new participant. 200 when you were already in the room (same participant, same role, no passphrase needed). "
+                + "Your name and avatar come from your GitHub account.");
 
         group.MapGet("/{code}", GetRoomAsync)
             .WithName("GetRoom")
-            .WithSummary("Current room snapshot for an authenticated participant.")
+            .WithSummary("Current room snapshot for a participant.")
             .WithDescription(
-                "Requires the participant token, sent as the room's cookie or as 'Authorization: Bearer'.");
+                "Requires the GitHub sign-in session and being a participant of the room.");
+
+        group.MapPost("/{code}/facilitator", ChangeFacilitatorAsync)
+            .WithName("ChangeFacilitator")
+            .WithSummary("Take the facilitator role, or hand it to another online participant.")
+            .WithDescription(
+                "An empty body (or your own participantId) takes the role: any participant may, and the previous facilitator becomes a voter. "
+                + "A participantId of someone else hands the role over: only the current facilitator may, and the person must be online. "
+                + "Answers with your snapshot. One change per person every 3 seconds (429 with Retry-After).");
 
         group.MapPut("/{code}/deck", ChangeDeckAsync)
             .WithName("ChangeDeck")
@@ -59,26 +67,33 @@ internal static class RoomEndpoints
 
     private static async Task<Results<
         Created<ParticipantSessionResponse>,
-        ValidationProblem>> CreateRoomAsync(
+        ValidationProblem,
+        ProblemHttpResult>> CreateRoomAsync(
         CreateRoomRequest? request,
         RoomService rooms,
         HttpContext http,
         CancellationToken cancellationToken)
     {
+        ProblemHttpResult? problem = null;
+        var user = await RoomAccess.TryGetUserAsync(http, p => problem = p, cancellationToken);
+        if (user is null)
+        {
+            return problem!;
+        }
+
         if (!RoomRequestValidation.TryValidate(request, out var valid, out var errors))
         {
             return TypedResults.ValidationProblem(errors);
         }
 
-        var created = await rooms.CreateRoomAsync(valid!, cancellationToken);
-        ParticipantAuth.IssueCookie(http.Response, created.Room.Code, created.Token);
-
-        var body = ToSession(created.Room.Code, created.Facilitator, created.Token);
+        var created = await rooms.CreateRoomAsync(valid!, user, cancellationToken);
+        var body = ToSession(created.Room.Code, created.Facilitator);
         return TypedResults.Created($"/api/rooms/{created.Room.Code}", body);
     }
 
     private static async Task<Results<
         Created<ParticipantSessionResponse>,
+        Ok<ParticipantSessionResponse>,
         ValidationProblem,
         ProblemHttpResult>> JoinRoomAsync(
         string code,
@@ -89,7 +104,15 @@ internal static class RoomEndpoints
         HttpContext http,
         CancellationToken cancellationToken)
     {
-        if (!RoomRequestValidation.TryValidate(request, out var valid, out var errors))
+        ProblemHttpResult? problem = null;
+        var user = await RoomAccess.TryGetUserAsync(http, p => problem = p, cancellationToken);
+        if (user is null)
+        {
+            return problem!;
+        }
+
+        // The body is optional: joining as a voter needs nothing but being signed in.
+        if (!RoomRequestValidation.TryValidate(request ?? new JoinRoomRequest(null, null), out var valid, out var errors))
         {
             return TypedResults.ValidationProblem(errors);
         }
@@ -106,20 +129,30 @@ internal static class RoomEndpoints
                 statusCode: StatusCodes.Status429TooManyRequests);
         }
 
-        var outcome = await rooms.JoinAsync(code, valid!, cancellationToken);
+        var outcome = await rooms.JoinAsync(code, user, valid!, cancellationToken);
         switch (outcome.Status)
         {
             case JoinStatus.Joined:
                 guard.RecordSuccess(roomCode, client);
-                ParticipantAuth.IssueCookie(http.Response, roomCode, outcome.Token!);
                 var joined = outcome.Participant!;
                 await hub.Clients.Group(RoomGroups.Name(joined.RoomId)).ParticipantJoined(
-                    new ParticipantInfo(joined.Id, joined.DisplayName, joined.Role, joined.IsConnected, joined.JoinedAt, HasVoted: false, VoteLatencySeconds: null));
-                return TypedResults.Created(
-                    $"/api/rooms/{roomCode}",
-                    ToSession(roomCode, outcome.Participant!, outcome.Token!));
+                    new ParticipantInfo(
+                        joined.Id,
+                        joined.DisplayName,
+                        joined.Role,
+                        joined.IsConnected,
+                        joined.JoinedAt,
+                        HasVoted: false,
+                        VoteLatencySeconds: null,
+                        Login: user.Login,
+                        AvatarUrl: user.AvatarUrl));
+                return TypedResults.Created($"/api/rooms/{roomCode}", ToSession(roomCode, joined));
+            case JoinStatus.Resumed:
+                return TypedResults.Ok(ToSession(roomCode, outcome.Participant!));
             case JoinStatus.RoomNotFound:
                 return RoomNotFound();
+            case JoinStatus.RoomArchived:
+                return RoomAccess.RoomArchived();
             case JoinStatus.InvalidPassphrase:
                 guard.RecordFailure(roomCode, client);
                 return TypedResults.Problem(
@@ -130,11 +163,6 @@ internal static class RoomEndpoints
                 return TypedResults.Problem(
                     title: "Room is closed",
                     detail: "This room no longer accepts new participants.",
-                    statusCode: StatusCodes.Status409Conflict);
-            case JoinStatus.DuplicateName:
-                return TypedResults.Problem(
-                    title: "Display name already in use",
-                    detail: "Someone in this room already uses that name. Choose a different one.",
                     statusCode: StatusCodes.Status409Conflict);
             default:
                 throw new InvalidOperationException($"Unhandled join status {outcome.Status}.");
@@ -159,9 +187,67 @@ internal static class RoomEndpoints
 
     private static ProblemHttpResult RoomNotFound() => RoomAccess.RoomNotFound();
 
-    private static ParticipantSessionResponse ToSession(string code, Participant participant, string token) =>
-        new(code, participant.Id, participant.DisplayName, participant.Role, token);
+    private static ParticipantSessionResponse ToSession(string code, Participant participant) =>
+        new(code, participant.Id, participant.DisplayName, participant.Role);
 
+    private static async Task<Results<Ok<RoomSnapshot>, ProblemHttpResult>> ChangeFacilitatorAsync(
+        string code,
+        FacilitatorChangeRequest? request,
+        RoomService rooms,
+        FacilitatorService facilitators,
+        IHubContext<RoomHub, IRoomClient> hub,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var outcome = await facilitators.ChangeAsync(room, participant, request?.ParticipantId, cancellationToken);
+        switch (outcome.Status)
+        {
+            case FacilitatorChangeStatus.Changed:
+                await hub.Clients.Group(RoomGroups.Name(room.Id)).FacilitatorChanged(outcome.Change!);
+                break;
+            case FacilitatorChangeStatus.Unchanged:
+                break;
+            case FacilitatorChangeStatus.RoomClosed:
+                return TypedResults.Problem(
+                    title: "Room is closed",
+                    detail: "This room no longer accepts changes.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case FacilitatorChangeStatus.NotFacilitator:
+                return TypedResults.Problem(
+                    title: "Only the facilitator can hand the role over",
+                    detail: "You can take the facilitator role yourself instead.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            case FacilitatorChangeStatus.TargetNotFound:
+                return TypedResults.Problem(
+                    title: "Participant not found",
+                    detail: "That person is not in this room.",
+                    statusCode: StatusCodes.Status404NotFound);
+            case FacilitatorChangeStatus.TargetUnavailable:
+                return TypedResults.Problem(
+                    title: "That person is offline",
+                    detail: "The facilitator role can only be handed to someone who is online.",
+                    statusCode: StatusCodes.Status409Conflict);
+            case FacilitatorChangeStatus.TooSoon:
+                var seconds = Math.Max(1, (int)Math.Ceiling(outcome.RetryAfter!.Value.TotalSeconds));
+                http.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return TypedResults.Problem(
+                    title: "Too many facilitator changes",
+                    detail: $"Wait {seconds} seconds before changing the facilitator again.",
+                    statusCode: StatusCodes.Status429TooManyRequests);
+            default:
+                throw new InvalidOperationException($"Unhandled facilitator status {outcome.Status}.");
+        }
+
+        var snapshot = await rooms.BuildSnapshotForAsync(participant.Id, cancellationToken);
+        return snapshot is null ? RoomAccess.RoomNotFound() : TypedResults.Ok(snapshot);
+    }
 
     private static async Task<Results<Ok<DeckChangedEvent>, ValidationProblem, ProblemHttpResult>> ChangeDeckAsync(
         string code,

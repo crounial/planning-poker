@@ -16,7 +16,7 @@ public sealed class DeckApiTests(SqlServerFixture sql)
     public async Task A_custom_deck_with_assigned_values_exposes_labels_on_the_board_and_uses_the_values_in_stats()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(
             client,
             new
@@ -60,10 +60,10 @@ public sealed class DeckApiTests(SqlServerFixture sql)
     public async Task Duplicate_labels_are_rejected_even_when_the_assigned_values_differ()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         using var create = await ApiHarness.CreateRoomAsync(
             client,
-            new { name = "Dup", displayName = "Ada", deckKind = "Custom", customDeck = new[] { "S", "S=1" } },
+            new { name = "Dup", deckKind = "Custom", customDeck = new[] { "S", "S=1" } },
             Token);
         Assert.Equal(HttpStatusCode.BadRequest, create.StatusCode);
 
@@ -79,10 +79,10 @@ public sealed class DeckApiTests(SqlServerFixture sql)
     public async Task A_malformed_assigned_value_is_rejected()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         using var response = await ApiHarness.CreateRoomAsync(
             client,
-            new { name = "Bad", displayName = "Ada", deckKind = "Custom", customDeck = new[] { "S=1", "M=" } },
+            new { name = "Bad", deckKind = "Custom", customDeck = new[] { "S=1", "M=" } },
             Token);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -91,7 +91,7 @@ public sealed class DeckApiTests(SqlServerFixture sql)
     public async Task Switching_to_tshirt_updates_the_cards_for_everyone_and_a_later_reveal_has_no_average()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         using var facilitator = api.CreateClientFor(ada);
@@ -119,7 +119,7 @@ public sealed class DeckApiTests(SqlServerFixture sql)
         string code,
         string name)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

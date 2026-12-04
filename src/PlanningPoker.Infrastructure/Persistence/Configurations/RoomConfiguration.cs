@@ -43,6 +43,12 @@ internal sealed class RoomConfiguration : IEntityTypeConfiguration<Room>
             .HasDatabaseName("IX_Rooms_RunningTimerEndsAt")
             .HasFilter("[TimerStatus] = N'Running'");
 
+        // Who made the room: informational, never authority. Null for rooms from before sign-in.
+        builder.HasOne<PlanningPoker.Domain.Users.User>()
+            .WithMany()
+            .HasForeignKey(r => r.CreatedByUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         // Nullable until the first join completes. NoAction avoids a delete cycle with Participants.
         builder.HasOne<Participant>()
             .WithMany()

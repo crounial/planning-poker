@@ -243,7 +243,7 @@ public sealed class RoleAuthorizationTests(SqlServerFixture sql)
     {
         var (api, ada, _, _) = await OpenAsync();
         await using var _ = api;
-        using var anonymous = api.CreateClient();
+        using var anonymous = api.CreateSignedOutClient();
 
         using var response = await ApiHarness.ChangeDeckAsync(anonymous, ada.Code, new { deckKind = "TShirt" }, Token);
 
@@ -259,7 +259,7 @@ public sealed class RoleAuthorizationTests(SqlServerFixture sql)
         ParticipantSessionResponse Linus)> OpenAsync()
     {
         var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var linus = await JoinAsync(api, ada.Code, "Linus", ParticipantRole.Observer);
@@ -272,7 +272,7 @@ public sealed class RoleAuthorizationTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

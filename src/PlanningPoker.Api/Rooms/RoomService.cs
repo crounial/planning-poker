@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Users;
 using PlanningPoker.Domain.Voting;
 using PlanningPoker.Infrastructure.Persistence;
 
@@ -9,15 +10,18 @@ namespace PlanningPoker.Api.Rooms;
 internal enum JoinStatus
 {
     Joined,
+
+    /// <summary>The person was already in the room: the same participant, nothing new happened.</summary>
+    Resumed,
     RoomNotFound,
+    RoomArchived,
     InvalidPassphrase,
     RoomClosed,
-    DuplicateName,
 }
 
-internal sealed record JoinOutcome(JoinStatus Status, Participant? Participant = null, string? Token = null);
+internal sealed record JoinOutcome(JoinStatus Status, Participant? Participant = null);
 
-internal sealed record CreatedRoom(Room Room, Participant Facilitator, string Token);
+internal sealed record CreatedRoom(Room Room, Participant Facilitator);
 
 internal enum ChangeDeckStatus
 {
@@ -42,11 +46,14 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
 {
     public const string DefaultStoryTitle = "Story 1";
 
+    public const int ActivityLength = 10;
+
     private const int MaxCodeAttempts = 5;
 
-    public async Task<CreatedRoom> CreateRoomAsync(ValidCreateRoom input, CancellationToken cancellationToken)
+    public async Task<CreatedRoom> CreateRoomAsync(ValidCreateRoom input, User user, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(user);
 
         var passphraseHash = input.Passphrase is null ? null : PassphraseHasher.Hash(input.Passphrase);
         var customDeckJson = input.CustomDeck is null ? null : JsonSerializer.Serialize(input.CustomDeck);
@@ -54,7 +61,6 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
         for (var attempt = 1; ; attempt++)
         {
             var now = clock.GetUtcNow();
-            var (token, tokenHash) = ParticipantToken.Create();
             var room = new Room
             {
                 Id = Guid.CreateVersion7(),
@@ -66,14 +72,15 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 TimerSecondsDefault = input.TimerSecondsDefault,
                 Status = RoomStatus.Open,
                 CreatedAt = now,
+                CreatedByUserId = user.Id,
             };
             var facilitator = new Participant
             {
                 Id = Guid.CreateVersion7(),
                 Room = room,
-                DisplayName = input.DisplayName,
+                DisplayName = ParticipantNames.For(user),
+                UserId = user.Id,
                 Role = ParticipantRole.Facilitator,
-                TokenHash = tokenHash,
                 JoinedAt = now,
                 LastSeenAt = now,
             };
@@ -101,9 +108,18 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 await db.SaveChangesAsync(cancellationToken);
                 room.FacilitatorParticipantId = facilitator.Id;
                 room.CurrentStoryId = firstStory.Id;
+                db.FacilitatorChanges.Add(new FacilitatorChange
+                {
+                    Id = Guid.CreateVersion7(),
+                    RoomId = room.Id,
+                    Kind = FacilitatorChangeKind.Created,
+                    ToParticipantId = facilitator.Id,
+                    ByParticipantId = facilitator.Id,
+                    At = now,
+                });
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
-                return new CreatedRoom(room, facilitator, token);
+                return new CreatedRoom(room, facilitator);
             }
             catch (DbUpdateException ex) when (
                 attempt < MaxCodeAttempts && UniqueViolations.IsViolationOf(ex, UniqueViolations.RoomCodeIndex))
@@ -125,14 +141,28 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
         return db.Rooms.AsNoTracking().SingleOrDefaultAsync(r => r.Code == normalized, cancellationToken);
     }
 
-    public async Task<JoinOutcome> JoinAsync(string code, ValidJoinRoom input, CancellationToken cancellationToken)
+    public async Task<JoinOutcome> JoinAsync(string code, User user, ValidJoinRoom input, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(input);
 
         var room = await FindRoomAsync(code, cancellationToken);
         if (room is null)
         {
             return new JoinOutcome(JoinStatus.RoomNotFound);
+        }
+
+        if (room.IsArchived)
+        {
+            return new JoinOutcome(JoinStatus.RoomArchived);
+        }
+
+        // Signing in again (or on another device) is the same participant, so no passphrase and no new row. This
+        // is also how a closed room's history stays reachable to the people who were in it.
+        var existing = await ResumeAsync(room, user, cancellationToken);
+        if (existing is not null)
+        {
+            return new JoinOutcome(JoinStatus.Resumed, existing);
         }
 
         if (room.PassphraseHash is not null
@@ -146,24 +176,14 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             return new JoinOutcome(JoinStatus.RoomClosed);
         }
 
-        // Names are compared with the database collation (case-insensitive by default). The unique index is
-        // the real guard against two simultaneous joins; this check gives the common case a cheap answer.
-        if (await db.Participants.AnyAsync(
-                p => p.RoomId == room.Id && p.DisplayName == input.DisplayName,
-                cancellationToken))
-        {
-            return new JoinOutcome(JoinStatus.DuplicateName);
-        }
-
         var now = clock.GetUtcNow();
-        var (token, tokenHash) = ParticipantToken.Create();
         var participant = new Participant
         {
             Id = Guid.CreateVersion7(),
             RoomId = room.Id,
-            DisplayName = input.DisplayName,
+            DisplayName = ParticipantNames.For(user),
+            UserId = user.Id,
             Role = input.Role,
-            TokenHash = tokenHash,
             JoinedAt = now,
             LastSeenAt = now,
         };
@@ -173,27 +193,48 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
             db.Participants.Add(participant);
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex) when (UniqueViolations.IsViolationOf(ex, UniqueViolations.ParticipantNameIndex))
+        catch (DbUpdateException ex) when (UniqueViolations.IsViolationOf(ex, UniqueViolations.ParticipantUserIndex))
         {
-            return new JoinOutcome(JoinStatus.DuplicateName);
+            // The same person joined twice at once (two tabs): the other request won, so this is a rejoin.
+            db.ChangeTracker.Clear();
+            var winner = await ResumeAsync(room, user, cancellationToken);
+            return winner is null
+                ? throw new InvalidOperationException("A duplicate participant row vanished.")
+                : new JoinOutcome(JoinStatus.Resumed, winner);
         }
 
-        return new JoinOutcome(JoinStatus.Joined, participant, token);
+        return new JoinOutcome(JoinStatus.Joined, participant);
     }
 
-    /// <summary>The participant in <paramref name="room"/> who owns <paramref name="token"/>, or null.</summary>
-    public async Task<Participant?> AuthenticateAsync(Room room, string? token, CancellationToken cancellationToken)
+    /// <summary>The user's participant in <paramref name="room"/>, with the name refreshed from their account, or null.</summary>
+    private async Task<Participant?> ResumeAsync(Room room, User user, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(room);
-        if (string.IsNullOrEmpty(token))
+        var participant = await db.Participants.SingleOrDefaultAsync(
+            p => p.RoomId == room.Id && p.UserId == user.Id,
+            cancellationToken);
+        if (participant is null)
         {
             return null;
         }
 
-        var hash = ParticipantAuth.HashFor(token);
-        return await db.Participants
+        var name = ParticipantNames.For(user);
+        if (participant.DisplayName != name)
+        {
+            participant.DisplayName = name;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        db.Entry(participant).State = EntityState.Detached;
+        return participant;
+    }
+
+    /// <summary>The participant in <paramref name="room"/> that the user with <paramref name="userId"/> is, or null.</summary>
+    public Task<Participant?> FindParticipantAsync(Room room, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return db.Participants
             .AsNoTracking()
-            .SingleOrDefaultAsync(p => p.RoomId == room.Id && p.TokenHash == hash, cancellationToken);
+            .SingleOrDefaultAsync(p => p.RoomId == room.Id && p.UserId == userId, cancellationToken);
     }
 
     /// <summary>The snapshot as seen by <paramref name="participantId"/>, or null if they no longer exist.</summary>
@@ -351,15 +392,17 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
 
         var participantRows = await db.Participants
             .AsNoTracking()
+            .Include(p => p.User)
             .Where(p => p.RoomId == room.Id)
             .OrderBy(p => p.JoinedAt)
             .ThenBy(p => p.DisplayName)
+            .ThenBy(p => p.Id)
             .ToListAsync(cancellationToken);
         var participants = participantRows
-            .Select(p => new ParticipantInfo(
-                p.Id, p.DisplayName, p.Role, p.IsConnected, p.JoinedAt,
-                voters.ContainsKey(p.Id), voters.GetValueOrDefault(p.Id)))
+            .Select(p => Describe(p, voters.ContainsKey(p.Id), voters.GetValueOrDefault(p.Id)))
             .ToList();
+        var yourRow = participantRows.FirstOrDefault(p => p.Id == you.Id);
+        var (activity, revision) = await FacilitatorActivityAsync(room, participantRows, cancellationToken);
 
         var result = current is { Status: StoryStatus.Revealed }
             ? await BuildResultAsync(room, current, cancellationToken)
@@ -381,13 +424,68 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 room.CreatedAt,
                 room.ClosedAt,
                 [.. Decks.For(room).Select(c => c.Label)]),
-            new YouInfo(you.Id, you.DisplayName, you.Role, myVote),
+            new YouInfo(you.Id, you.DisplayName, you.Role, myVote, yourRow?.User?.Login, yourRow?.User?.AvatarUrl),
             participants,
             stories,
             storyCounts,
             current?.Id,
             result,
-            DescribeTimer(room, clock.GetUtcNow()));
+            DescribeTimer(room, clock.GetUtcNow()),
+            activity,
+            revision);
+    }
+
+    /// <summary>A participant as the room sees them. <paramref name="participant"/> must have its user loaded.</summary>
+    public static ParticipantInfo Describe(Participant participant, bool hasVoted, int? voteLatencySeconds)
+    {
+        ArgumentNullException.ThrowIfNull(participant);
+        return new ParticipantInfo(
+            participant.Id,
+            participant.DisplayName,
+            participant.Role,
+            participant.IsConnected,
+            participant.JoinedAt,
+            hasVoted,
+            voteLatencySeconds,
+            participant.User?.Login,
+            participant.User?.AvatarUrl);
+    }
+
+    /// <summary>How many changes the facilitator role has had, and the latest few (newest first) with names.</summary>
+    public async Task<(IReadOnlyList<FacilitatorActivityInfo> Latest, int Revision)> FacilitatorActivityAsync(
+        Room room,
+        IReadOnlyCollection<Participant> participants,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        ArgumentNullException.ThrowIfNull(participants);
+
+        var revision = await db.FacilitatorChanges.AsNoTracking().CountAsync(c => c.RoomId == room.Id, cancellationToken);
+        var rows = await db.FacilitatorChanges
+            .AsNoTracking()
+            .Where(c => c.RoomId == room.Id)
+            .OrderByDescending(c => c.At)
+            .ThenByDescending(c => c.Id)
+            .Take(ActivityLength)
+            .ToListAsync(cancellationToken);
+        var names = participants.ToDictionary(p => p.Id, p => p.DisplayName);
+        return ([.. rows.Select(c => DescribeChange(c, names))], revision);
+    }
+
+    public static FacilitatorActivityInfo DescribeChange(FacilitatorChange change, IReadOnlyDictionary<Guid, string> names)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(names);
+        string Name(Guid id) => names.GetValueOrDefault(id, "Someone");
+        return new FacilitatorActivityInfo(
+            change.Kind,
+            change.At,
+            change.FromParticipantId,
+            change.FromParticipantId is { } from ? Name(from) : null,
+            change.ToParticipantId,
+            Name(change.ToParticipantId),
+            change.ByParticipantId,
+            Name(change.ByParticipantId));
     }
 
     /// <summary>Builds the countdown view from a room row, expiring it in-memory if it is already due.</summary>

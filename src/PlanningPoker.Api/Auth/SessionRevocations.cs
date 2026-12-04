@@ -1,9 +1,9 @@
 namespace PlanningPoker.Api.Auth;
 
 /// <summary>
-/// Told when a user's membership ends. In this chunk nothing is listening yet: hub connections are still bound to
-/// participant tokens, not to users. Chunk G2 binds participants to users and registers a listener that sends
-/// <c>accessRevoked</c> to the user's connections and closes them.
+/// Told when a user's membership ends (by the periodic re-check or when a known user is refused at sign-in). The hub
+/// registers one (<see cref="Realtime.UserConnections"/>) that sends <c>accessRevoked</c> to the user's open rooms and
+/// closes those connections.
 /// </summary>
 internal interface ISessionRevocationListener
 {

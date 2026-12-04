@@ -80,9 +80,9 @@ public sealed class TimerApiTests(SqlServerFixture sql)
     public async Task Start_uses_the_room_default_when_seconds_are_omitted()
     {
         await using var api = await ApiHarness.StartAsync(sql);
-        using var anon = api.CreateClient();
+        using var anon = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(
-            anon, new { name = "Sprint planning", displayName = "Ada", timerSecondsDefault = 45 }, Token);
+            anon, new { name = "Sprint planning", timerSecondsDefault = 45 }, Token);
         using var facilitator = api.CreateClientFor(ada);
 
         using var started = await ApiHarness.StartTimerAsync(facilitator, ada.Code, new { }, Token);
@@ -144,10 +144,11 @@ public sealed class TimerApiTests(SqlServerFixture sql)
     {
         var (api, ada, _, _) = await OpenAsync();
         await using var _ = api;
-        using var client = api.CreateClient();
+        using var client = api.CreateSignedOutClient();
+        using var signedIn = api.CreateUser("Grace");
 
         using var start = await ApiHarness.StartTimerAsync(client, ada.Code, new { seconds = 30 }, Token);
-        using var missing = await ApiHarness.StartTimerAsync(client, "ZZZZZZ", new { seconds = 30 }, Token);
+        using var missing = await ApiHarness.StartTimerAsync(signedIn, "ZZZZZZ", new { seconds = 30 }, Token);
         Assert.Equal(HttpStatusCode.Unauthorized, start.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
@@ -157,8 +158,8 @@ public sealed class TimerApiTests(SqlServerFixture sql)
     {
         var (api, ada, grace, linus) = await OpenAsync();
         await using var _ = api;
-        await using var graceHub = api.CreateHubConnection(ada.Code, grace.Token);
-        await using var linusHub = api.CreateHubConnection(linus.Code, linus.Token);
+        await using var graceHub = api.CreateHubConnection(ada.Code, grace);
+        await using var linusHub = api.CreateHubConnection(linus.Code, linus);
         using var graceEvents = new HubEvents(graceHub);
         using var linusEvents = new HubEvents(linusHub);
         await graceHub.StartAsync(Token);
@@ -185,7 +186,7 @@ public sealed class TimerApiTests(SqlServerFixture sql)
     {
         var (api, ada, grace, _) = await OpenAsync();
         await using var _ = api;
-        await using var graceHub = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceHub = api.CreateHubConnection(ada.Code, grace);
         using var events = new HubEvents(graceHub);
         await graceHub.StartAsync(Token);
         await events.NextAsync<RoomSnapshot>("Snapshot");
@@ -217,7 +218,7 @@ public sealed class TimerApiTests(SqlServerFixture sql)
     {
         var (api, ada, grace, _) = await OpenAsync();
         await using var _ = api;
-        await using var graceHub = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceHub = api.CreateHubConnection(ada.Code, grace);
         using var events = new HubEvents(graceHub);
         await graceHub.StartAsync(Token);
         await events.NextAsync<RoomSnapshot>("Snapshot");
@@ -269,7 +270,7 @@ public sealed class TimerApiTests(SqlServerFixture sql)
         ParticipantSessionResponse Linus)> OpenAsync()
     {
         var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var linus = await JoinAsync(api, ada.Code, "Linus", ParticipantRole.Observer);
@@ -282,7 +283,7 @@ public sealed class TimerApiTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

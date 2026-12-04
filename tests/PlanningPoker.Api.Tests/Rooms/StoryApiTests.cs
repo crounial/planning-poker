@@ -269,7 +269,7 @@ public sealed class StoryApiTests(SqlServerFixture sql)
     {
         var (api, ada, grace, _) = await OpenAsync();
         await using var _ = api;
-        await using var connection = api.CreateHubConnection(ada.Code, grace.Token, HttpTransportType.LongPolling);
+        await using var connection = api.CreateHubConnection(ada.Code, grace, HttpTransportType.LongPolling);
         var got = new TaskCompletionSource<StoriesChangedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
         connection.On<StoriesChangedEvent>("StoriesChanged", change => got.TrySetResult(change));
         await connection.StartAsync(Token);
@@ -288,7 +288,7 @@ public sealed class StoryApiTests(SqlServerFixture sql)
     {
         var (api, ada, _, _) = await OpenAsync();
         await using var _ = api;
-        using var anonymous = api.CreateClient();
+        using var anonymous = api.CreateSignedOutClient();
         using var facilitator = api.CreateClientFor(ada);
 
         using var unauth = await ApiHarness.AddStoryAsync(anonymous, ada.Code, new { title = "X" }, Token);
@@ -305,7 +305,7 @@ public sealed class StoryApiTests(SqlServerFixture sql)
         ParticipantSessionResponse Linus)> OpenAsync()
     {
         var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var linus = await JoinAsync(api, ada.Code, "Linus", ParticipantRole.Observer);
@@ -318,7 +318,7 @@ public sealed class StoryApiTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

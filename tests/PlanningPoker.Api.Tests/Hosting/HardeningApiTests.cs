@@ -6,9 +6,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PlanningPoker.Api.Rooms;
+using PlanningPoker.Api.Tests.Auth;
 using PlanningPoker.Api.Tests.Persistence;
 using PlanningPoker.Api.Tests.Rooms;
-using PlanningPoker.Domain.Rooms;
 
 namespace PlanningPoker.Api.Tests.Hosting;
 
@@ -27,27 +27,30 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
     {
         await using var api = await ApiHarness.StartAsync(sql, settings: Settings(
             ("Security:RateLimits:PassphraseFailuresPerClient", "3")));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var room = await ApiHarness.NewRoomAsync(
-            client, new { name = "Locked", displayName = "Ada", passphrase = "correct horse" }, Token);
+            client, new { name = "Locked", passphrase = "correct horse" }, Token);
         var other = await ApiHarness.NewRoomAsync(
-            client, new { name = "Other", displayName = "Ada", passphrase = "another one" }, Token);
+            client, new { name = "Other", passphrase = "another one" }, Token);
 
         for (var i = 0; i < 3; i++)
         {
+            using var guesser = api.CreateUser($"Guess{i}");
             using var wrong = await ApiHarness.JoinAsync(
-                client, room.Code, new { displayName = $"Guess{i}", passphrase = "nope" }, Token);
+                guesser, room.Code, new { passphrase = "nope" }, Token);
             Assert.Equal(HttpStatusCode.Forbidden, wrong.StatusCode);
         }
 
+        using var late = api.CreateUser("Late");
         using var limited = await ApiHarness.JoinAsync(
-            client, room.Code, new { displayName = "Late", passphrase = "correct horse" }, Token);
+            late, room.Code, new { passphrase = "correct horse" }, Token);
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         Assert.True(limited.Headers.RetryAfter?.Delta?.TotalSeconds > 0);
         Assert.Contains("Too many passphrase attempts", await limited.Content.ReadAsStringAsync(Token), StringComparison.Ordinal);
 
+        using var grace = api.CreateUser("Grace");
         using var elsewhere = await ApiHarness.JoinAsync(
-            client, other.Code, new { displayName = "Grace", passphrase = "another one" }, Token);
+            grace, other.Code, new { passphrase = "another one" }, Token);
         Assert.Equal(HttpStatusCode.Created, elsewhere.StatusCode);
     }
 
@@ -56,21 +59,23 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
     {
         await using var api = await ApiHarness.StartAsync(sql, settings: Settings(
             ("Security:RateLimits:PassphraseFailuresPerClient", "3")));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var room = await ApiHarness.NewRoomAsync(
-            client, new { name = "Locked", displayName = "Ada", passphrase = "correct horse" }, Token);
+            client, new { name = "Locked", passphrase = "correct horse" }, Token);
 
         for (var round = 0; round < 3; round++)
         {
             for (var i = 0; i < 2; i++)
             {
+                using var guesser = api.CreateUser($"G{round}{i}");
                 using var wrong = await ApiHarness.JoinAsync(
-                    client, room.Code, new { displayName = $"G{round}{i}", passphrase = "nope" }, Token);
+                    guesser, room.Code, new { passphrase = "nope" }, Token);
                 Assert.Equal(HttpStatusCode.Forbidden, wrong.StatusCode);
             }
 
+            using var member = api.CreateUser($"Member{round}");
             using var right = await ApiHarness.JoinAsync(
-                client, room.Code, new { displayName = $"Member{round}", passphrase = "correct horse" }, Token);
+                member, room.Code, new { passphrase = "correct horse" }, Token);
             Assert.Equal(HttpStatusCode.Created, right.StatusCode);
         }
     }
@@ -80,7 +85,7 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
     {
         await using var api = await ApiHarness.StartAsync(sql, settings: Settings(
             ("Security:RateLimits:CreateRoomsPerMinute", "2")));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
 
         using var first = await ApiHarness.CreateRoomAsync(client, cancellationToken: Token);
         using var second = await ApiHarness.CreateRoomAsync(client, cancellationToken: Token);
@@ -108,8 +113,9 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
 
         for (var i = 0; i < 3; i++)
         {
+            // Signed out, so the endpoint answers 401: the request got past the limiter.
             using var allowed = await client.GetAsync("/api/rooms/ZZZZZZ", Token);
-            Assert.Equal(HttpStatusCode.NotFound, allowed.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, allowed.StatusCode);
         }
 
         using var over = await client.GetAsync("/api/rooms/ZZZZZZ", Token);
@@ -123,7 +129,7 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
         await using var api = await ApiHarness.StartAsync(sql, settings: Settings(
             ("Security:RateLimits:Enabled", "false"),
             ("Security:RateLimits:CreateRoomsPerMinute", "1")));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
 
         for (var i = 0; i < 4; i++)
         {
@@ -141,7 +147,7 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
             ("Security:ForwardedHeaders:Enabled", "true"),
             ("Security:ForwardedHeaders:AllowAnyProxy", "true"),
             ("Security:RateLimits:CreateRoomsPerMinute", "1")));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
 
         using var a1 = await CreateRoomFromAsync(client, "203.0.113.10");
         using var a2 = await CreateRoomFromAsync(client, "203.0.113.10");
@@ -156,7 +162,7 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
     {
         await using var api = await ApiHarness.StartAsync(sql, settings: Settings(
             ("Security:RateLimits:CreateRoomsPerMinute", "1")));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
 
         using var first = await CreateRoomFromAsync(client, "203.0.113.10");
         using var second = await CreateRoomFromAsync(client, "203.0.113.11");
@@ -172,17 +178,26 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
             ("Security:ForwardedHeaders:AllowAnyProxy", "true")));
         await using var plain = await ApiHarness.StartAsync(sql);
 
+        // Over plain HTTP, only a trusted X-Forwarded-Proto: https makes the cookies Secure.
         using var behindProxy = trusting.CreateClient();
         behindProxy.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
-        using var proxied = await ApiHarness.CreateRoomAsync(behindProxy, cancellationToken: Token);
+        using var proxied = await behindProxy.GetAsync("/api/auth/github/login", Token);
         using var direct = plain.CreateClient();
         direct.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
-        using var ignored = await ApiHarness.CreateRoomAsync(direct, cancellationToken: Token);
+        using var ignored = await direct.GetAsync("/api/auth/github/login", Token);
 
-        Assert.Contains("secure", SetCookie(proxied), StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("secure", SetCookie(ignored), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("httponly", SetCookie(proxied), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("samesite=lax", SetCookie(proxied), StringComparison.OrdinalIgnoreCase);
+        Assert.All(proxied.Headers.GetValues("Set-Cookie"), c => Assert.Contains("secure", c, StringComparison.OrdinalIgnoreCase));
+        Assert.All(
+            ignored.Headers.GetValues("Set-Cookie"),
+            c => Assert.DoesNotContain("secure", c.Replace("samesite", string.Empty, StringComparison.OrdinalIgnoreCase), StringComparison.OrdinalIgnoreCase));
+
+        // The session cookie is HttpOnly and SameSite=Lax as well.
+        using var secureClient = trusting.CreateClient(handleCookies: true, baseAddress: new Uri("https://localhost"));
+        using var signedIn = await trusting.SignInAsync("ada", client: secureClient, cancellationToken: Token);
+        var session = Assert.Single(signedIn.SetCookies, c => c.StartsWith("pp_session=", StringComparison.Ordinal));
+        Assert.Contains("secure", session, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", session, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", session, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -202,20 +217,23 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
 
-        using var https = api.CreateClient(baseAddress: new Uri("https://app.example.test"));
+        using var https = api.CreateUser("Ada", new Uri("https://app.example.test"));
         using var created = await ApiHarness.CreateRoomAsync(https, cancellationToken: Token);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        Assert.Contains("secure", SetCookie(created), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("max-age=", created.Headers.GetValues("Strict-Transport-Security").Single(), StringComparison.OrdinalIgnoreCase);
+
+        using var secureClient = api.CreateClient(handleCookies: true, baseAddress: new Uri("https://app.example.test"));
+        using var signIn = await api.SignInAsync("grace", client: secureClient, cancellationToken: Token);
+        Assert.All(signIn.SetCookies, cookie => Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
     public async Task Require_https_forces_a_secure_cookie_even_when_the_proxy_headers_are_missing()
     {
         await using var api = await ApiHarness.StartAsync(sql, settings: Settings(("Security:RequireHttps", "true")));
-        using var https = api.CreateClient(baseAddress: new Uri("https://localhost"));
-        var secureCookie = await ApiHarness.CreateRoomAsync(https, cancellationToken: Token);
-        Assert.Contains("secure", SetCookie(secureCookie), StringComparison.OrdinalIgnoreCase);
+        using var https = api.CreateClient(handleCookies: true, baseAddress: new Uri("https://localhost"));
+        using var signIn = await api.SignInAsync("ada", client: https, cancellationToken: Token);
+        Assert.All(signIn.SetCookies, cookie => Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase));
     }
 
     // --- Health --------------------------------------------------------------------------------
@@ -299,39 +317,40 @@ public sealed class HardeningApiTests(SqlServerFixture sql)
     // --- Logging -------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Logs_never_contain_a_token_its_hash_or_a_passphrase()
+    public async Task Logs_never_contain_a_session_a_github_token_or_a_passphrase()
     {
         var capture = new CapturingLoggerProvider();
         await using var api = await ApiHarness.StartAsync(
             sql,
             configure: b => b.ConfigureServices(s => s.AddLogging(l => l.AddProvider(capture).SetMinimumLevel(LogLevel.Trace))));
         const string passphrase = "correct horse battery staple";
-        using var anonymous = api.CreateClient();
-        var ada = await ApiHarness.NewRoomAsync(
-            anonymous, new { name = "Quiet", displayName = "Ada", passphrase }, Token);
-        using var joinResponse = await ApiHarness.JoinAsync(
-            anonymous, ada.Code, new { displayName = "Grace", passphrase }, Token);
+        using var adaClient = api.CreateUser("Ada");
+        var ada = await ApiHarness.NewRoomAsync(adaClient, new { name = "Quiet", passphrase }, Token);
+        using var graceClient = api.CreateUser("Grace");
+        using var joinResponse = await ApiHarness.JoinAsync(graceClient, ada.Code, new { passphrase }, Token);
         var grace = await ApiHarness.ReadAsync<ParticipantSessionResponse>(joinResponse, Token);
-        using var wrong = await ApiHarness.JoinAsync(anonymous, ada.Code, new { displayName = "Eve", passphrase = "guess" }, Token);
-        using var facilitator = api.CreateClientFor(ada);
-        using var voter = api.CreateClientFor(grace);
-        (await ApiHarness.VoteAsync(voter, ada.Code, "5", Token)).EnsureSuccessStatusCode();
-        (await ApiHarness.RevealAsync(facilitator, ada.Code, Token)).EnsureSuccessStatusCode();
-        using var cookieClient = api.CreateClient();
-        cookieClient.DefaultRequestHeaders.Add("Cookie", $"pp_{ada.Code}={ada.Token}");
-        using var viaCookie = await cookieClient.GetAsync($"/api/rooms/{ada.Code}", Token);
-        viaCookie.EnsureSuccessStatusCode();
+        using var eveClient = api.CreateUser("Eve");
+        using var wrong = await ApiHarness.JoinAsync(eveClient, ada.Code, new { passphrase = "guess" }, Token);
+        (await ApiHarness.VoteAsync(graceClient, ada.Code, "5", Token)).EnsureSuccessStatusCode();
+        (await ApiHarness.RevealAsync(adaClient, ada.Code, Token)).EnsureSuccessStatusCode();
+        using var snapshot = await adaClient.GetAsync($"/api/rooms/{ada.Code}", Token);
+        snapshot.EnsureSuccessStatusCode();
 
         var everything = capture.Text();
         Assert.Contains("answered 201", everything, StringComparison.Ordinal);
         Assert.Contains("/api/rooms/{code}/join", everything, StringComparison.Ordinal);
-        foreach (var secret in new[]
-        {
-            ada.Token, grace.Token, ParticipantToken.Hash(ada.Token), ParticipantToken.Hash(grace.Token), passphrase, "guess",
-        })
+        var cookieValues = adaClient.CookieHeader.Split("; ").Concat(graceClient.CookieHeader.Split("; "))
+            .Select(c => c[(c.IndexOf('=', StringComparison.Ordinal) + 1)..])
+            .Where(v => v.Length > 8);
+        var secrets = cookieValues
+            .Concat(api.GitHub!.AllUserTokensEverIssued)
+            .Concat([adaClient.CsrfToken ?? "x-none", passphrase, "guess", FakeGitHub.ClientSecret]);
+        foreach (var secret in secrets)
         {
             Assert.DoesNotContain(secret, everything, StringComparison.Ordinal);
         }
+
+        Assert.NotEqual(grace.ParticipantId, ada.ParticipantId);
     }
 
     private static async Task<HttpResponseMessage> CreateRoomFromAsync(HttpClient client, string forwardedFor)

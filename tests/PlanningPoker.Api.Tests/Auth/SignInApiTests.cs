@@ -88,10 +88,10 @@ public sealed class SignInApiTests(SqlServerFixture sql)
     }
 
     [Fact]
-    public async Task Without_GitHub_settings_the_app_says_so_and_rooms_keep_working()
+    public async Task Without_GitHub_settings_the_app_says_so_and_rooms_cannot_be_used()
     {
-        await using var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        await using var api = await ApiHarness.StartAsync(sql, fakeGitHub: false);
+        using var client = api.CreateSignedOutClient();
 
         var me = await MeAsync(client);
         using var login = await client.GetAsync("/api/auth/github/login", Token);
@@ -99,8 +99,8 @@ public sealed class SignInApiTests(SqlServerFixture sql)
         Assert.False(me.GetProperty("enabled").GetBoolean());
         Assert.False(me.GetProperty("signedIn").GetBoolean());
         Assert.Equal(HttpStatusCode.ServiceUnavailable, login.StatusCode);
-        var room = await ApiHarness.NewRoomAsync(client, new { name = "Still works", displayName = "Ada" }, Token);
-        Assert.False(string.IsNullOrEmpty(room.Code));
+        using var create = await ApiHarness.CreateRoomAsync(client, new { name = "Needs sign-in" }, Token);
+        Assert.Equal(HttpStatusCode.Unauthorized, create.StatusCode);
     }
 
     // --- A member signs in ---------------------------------------------------------------------

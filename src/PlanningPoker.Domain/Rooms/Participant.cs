@@ -1,6 +1,12 @@
+using PlanningPoker.Domain.Users;
+
 namespace PlanningPoker.Domain.Rooms;
 
-/// <summary>A person in a room. Identified by display name only; there are no user accounts in v1.</summary>
+/// <summary>
+/// A person in a room: one signed-in user (see <see cref="UserId"/>) in one room. The display name is a snapshot
+/// taken when they joined (and refreshed when they rejoin), so history keeps reading the same after a rename.
+/// A participant with no user belongs to a room from before sign-in with GitHub; nobody can act as them.
+/// </summary>
 public class Participant
 {
     public Guid Id { get; set; }
@@ -13,11 +19,10 @@ public class Participant
 
     public ParticipantRole Role { get; set; }
 
-    /// <summary>
-    /// Lower-case hex SHA-256 of this participant's secret token (see <see cref="ParticipantToken"/>).
-    /// The token itself is never stored. The Facilitator-role participant's token is the facilitator token.
-    /// </summary>
-    public string TokenHash { get; set; } = string.Empty;
+    /// <summary>The signed-in person this participant is. Null only for rooms from before sign-in with GitHub.</summary>
+    public Guid? UserId { get; set; }
+
+    public User? User { get; set; }
 
     public bool IsConnected { get; set; }
 

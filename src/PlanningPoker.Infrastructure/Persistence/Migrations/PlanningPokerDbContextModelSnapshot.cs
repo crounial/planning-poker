@@ -22,6 +22,38 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("PlanningPoker.Domain.Rooms.FacilitatorChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ByParticipantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("FromParticipantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("RoomId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ToParticipantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoomId", "At");
+
+                    b.ToTable("FacilitatorChanges", (string)null);
+                });
+
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Participant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -52,20 +84,24 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RoomId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("TokenHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .IsUnicode(false)
-                        .HasColumnType("char(64)")
-                        .IsFixedLength();
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TokenHash")
-                        .IsUnique();
+                    b.HasIndex("RoomId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Participants_RoomId_Facilitator")
+                        .HasFilter("[Role] = N'Facilitator'");
 
-                    b.HasIndex("RoomId", "DisplayName")
-                        .IsUnique();
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("RoomId", "DisplayName");
+
+                    b.HasIndex("RoomId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Participants_RoomId_UserId")
+                        .HasFilter("[UserId] IS NOT NULL");
 
                     b.ToTable("Participants", (string)null);
                 });
@@ -85,6 +121,9 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid?>("CurrentStoryId")
                         .HasColumnType("uniqueidentifier");
@@ -135,6 +174,8 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("CreatedByUserId");
 
                     b.HasIndex("CurrentStoryId");
 
@@ -305,6 +346,17 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("PlanningPoker.Domain.Rooms.FacilitatorChange", b =>
+                {
+                    b.HasOne("PlanningPoker.Domain.Rooms.Room", "Room")
+                        .WithMany()
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Room");
+                });
+
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Participant", b =>
                 {
                     b.HasOne("PlanningPoker.Domain.Rooms.Room", "Room")
@@ -313,11 +365,23 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("PlanningPoker.Domain.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Room");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Room", b =>
                 {
+                    b.HasOne("PlanningPoker.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PlanningPoker.Domain.Rooms.Story", "CurrentStory")
                         .WithMany()
                         .HasForeignKey("CurrentStoryId")

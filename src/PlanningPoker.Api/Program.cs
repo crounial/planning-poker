@@ -12,6 +12,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddPlanningPokerInfrastructure();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RoomService>();
+builder.Services.AddScoped<FacilitatorService>();
+builder.Services.AddSingleton<FacilitatorChangeLimiter>();
 builder.Services.AddScoped<VoteService>();
 builder.Services.AddScoped<StoryService>();
 builder.Services.AddScoped<TimerService>();
@@ -22,21 +24,22 @@ builder.Services.AddPlanningPokerHardening();
 builder.Services.AddPlanningPokerHealthChecks();
 
 // Real time: one in-process hub on a single instance (no Azure SignalR). Hub connections authenticate with the
-// participant token only. REST keeps doing its own token check; the handler ignores every other path (it is
-// the only scheme, so ASP.NET Core also runs it as the default for each request).
+// GitHub sign-in session and must be a participant of the room. REST checks the session itself; the room handler
+// ignores every other path (it is the default scheme, so ASP.NET Core also runs it for each request).
 builder.Services
     .AddSignalR()
     .AddJsonProtocol(options =>
         options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
-// Rooms and the hub still authenticate by participant token, so that stays the default scheme. The GitHub session
-// cookie is a second scheme that only the /api/auth endpoints read (sign-in is side by side until chunk G2).
+// The GitHub session cookie is a second scheme that REST and the room handler read through SessionService.
 builder.Services
-    .AddAuthentication(options => options.DefaultScheme = ParticipantTokenAuthentication.Scheme)
-    .AddScheme<AuthenticationSchemeOptions, ParticipantTokenHandler>(ParticipantTokenAuthentication.Scheme, null)
+    .AddAuthentication(options => options.DefaultScheme = RoomMemberAuthentication.Scheme)
+    .AddScheme<AuthenticationSchemeOptions, RoomMemberHandler>(RoomMemberAuthentication.Scheme, null)
     .AddPlanningPokerGitHub();
 builder.Services.AddPlanningPokerGitHubServices();
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<PresenceService>();
+builder.Services.AddSingleton<UserConnections>();
+builder.Services.AddSingleton<ISessionRevocationListener>(provider => provider.GetRequiredService<UserConnections>());
 builder.Services.AddHostedService<PresenceReset>();
 builder.Services.AddOpenApi();
 
@@ -56,6 +59,7 @@ app.UsePlanningPokerHttps();
 app.UseStatusCodePages();
 app.UseAngularApp();
 app.UseRateLimiter();
+app.UseCsrfProtection();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -72,7 +76,7 @@ app.MapVoteEndpoints();
 app.MapStoryEndpoints();
 app.MapTimerEndpoints();
 app.MapHistoryEndpoints();
-app.MapHub<RoomHub>(ParticipantTokenAuthentication.HubPath);
+app.MapHub<RoomHub>(RoomMemberAuthentication.HubPath);
 
 app.CheckProductionSettings();
 

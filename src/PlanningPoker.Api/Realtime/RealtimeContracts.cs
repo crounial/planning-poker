@@ -5,7 +5,7 @@ namespace PlanningPoker.Api.Realtime;
 /// <summary>
 /// Messages the server pushes to browsers connected to <c>/hubs/room</c>. The method names are the SignalR
 /// event names; the TypeScript and .NET clients match them case-insensitively (<c>snapshot</c>,
-/// <c>participantJoined</c>, <c>presenceChanged</c>, <c>voteCast</c>, <c>revealed</c>, <c>roundReset</c>, <c>deckChanged</c>, <c>storiesChanged</c>, <c>timerChanged</c>, <c>timerExpired</c>, <c>roomClosed</c>).
+/// <c>participantJoined</c>, <c>presenceChanged</c>, <c>voteCast</c>, <c>revealed</c>, <c>roundReset</c>, <c>deckChanged</c>, <c>storiesChanged</c>, <c>timerChanged</c>, <c>timerExpired</c>, <c>roomClosed</c>, <c>facilitatorChanged</c>, <c>accessRevoked</c>).
 /// </summary>
 public interface IRoomClient
 {
@@ -41,6 +41,14 @@ public interface IRoomClient
 
     /// <summary>The facilitator closed the room. History and exports stay available.</summary>
     Task RoomClosed(RoomClosedEvent change);
+
+    /// <summary>The facilitator role moved (someone took it, or it was handed over). Roles in the room change with it.</summary>
+    Task FacilitatorChanged(FacilitatorChangedEvent change);
+
+    /// <summary>
+    /// This person is no longer a member of the organization. Sent to their connections, which are closed right after.
+    /// </summary>
+    Task AccessRevoked();
 }
 
 /// <param name="ParticipantId">The participant whose presence changed.</param>

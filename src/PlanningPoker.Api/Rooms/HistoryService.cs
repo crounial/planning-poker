@@ -47,6 +47,7 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
         "Median",
         "VoteCount",
         "Participant",
+        "Login",
         "Role",
         "Card",
         "SubmittedAt",
@@ -73,6 +74,7 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
                 v.ParticipantId,
                 DisplayName = v.Participant.DisplayName,
                 Role = v.Participant.Role,
+                Login = v.Participant.User == null ? null : v.Participant.User.Login,
                 v.CardLabel,
                 v.SubmittedAt,
             })
@@ -129,7 +131,8 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
                             v.DisplayName,
                             v.Role,
                             revealed ? v.CardLabel : null,
-                            v.SubmittedAt)),
+                            v.SubmittedAt,
+                            v.Login)),
                     ]));
             }
 
@@ -156,7 +159,24 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
                 room.Status,
                 room.CreatedAt,
                 room.ClosedAt),
-            historyStories);
+            historyStories,
+            await FacilitatorChangesAsync(room, cancellationToken));
+    }
+
+    /// <summary>Every facilitator change of the room, oldest first, with the participants' names.</summary>
+    private async Task<IReadOnlyList<FacilitatorActivityInfo>> FacilitatorChangesAsync(Room room, CancellationToken cancellationToken)
+    {
+        var changes = await db.FacilitatorChanges
+            .AsNoTracking()
+            .Where(c => c.RoomId == room.Id)
+            .OrderBy(c => c.At)
+            .ThenBy(c => c.Id)
+            .ToListAsync(cancellationToken);
+        var names = await db.Participants
+            .AsNoTracking()
+            .Where(p => p.RoomId == room.Id)
+            .ToDictionaryAsync(p => p.Id, p => p.DisplayName, cancellationToken);
+        return [.. changes.Select(c => RoomService.DescribeChange(c, names))];
     }
 
     public static byte[] ToJson(RoomHistory history)
@@ -239,6 +259,7 @@ internal sealed class HistoryService(PlanningPokerDbContext db)
             (round?.Stats?.Count ?? round?.Votes.Count)?.ToString(CultureInfo.InvariantCulture)
                 ?? (vote is null ? "0" : "1"),
             vote?.DisplayName,
+            vote?.Login,
             vote?.Role.ToString(),
             vote?.Card,
             FormatTime(vote?.SubmittedAt)));

@@ -17,6 +17,15 @@ public class Room
     /// <summary>JSON describing the cards when <see cref="DeckKind"/> is <see cref="Rooms.DeckKind.Custom"/>.</summary>
     public string? CustomDeckJson { get; set; }
 
+    /// <summary>
+    /// Who created the room. Informational only (it is never an authority: the facilitator is whoever holds the role
+    /// now). Null for rooms from before sign-in with GitHub, which are archived.
+    /// </summary>
+    public Guid? CreatedByUserId { get; set; }
+
+    /// <summary>True for a room created before sign-in with GitHub. Nobody can join or act in it any more.</summary>
+    public bool IsArchived => CreatedByUserId is null;
+
     /// <summary>Null until the first join completes.</summary>
     public Guid? FacilitatorParticipantId { get; set; }
 

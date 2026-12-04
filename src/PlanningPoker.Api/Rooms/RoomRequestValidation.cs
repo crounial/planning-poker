@@ -6,14 +6,13 @@ namespace PlanningPoker.Api.Rooms;
 /// <summary>Validated, normalized input for creating a room.</summary>
 internal sealed record ValidCreateRoom(
     string Name,
-    string DisplayName,
     DeckKind DeckKind,
     IReadOnlyList<string>? CustomDeck,
     string? Passphrase,
     int TimerSecondsDefault);
 
 /// <summary>Validated, normalized input for joining a room.</summary>
-internal sealed record ValidJoinRoom(string DisplayName, ParticipantRole Role, string? Passphrase);
+internal sealed record ValidJoinRoom(ParticipantRole Role, string? Passphrase);
 
 /// <summary>Validated, normalized input for a room's card deck.</summary>
 internal sealed record ValidDeck(DeckKind DeckKind, IReadOnlyList<string>? CustomDeck);
@@ -56,8 +55,6 @@ internal static class RoomRequestValidation
             errors[nameof(request.Name)] = [$"Name is required and must be at most {MaxNameLength} characters."];
         }
 
-        var displayName = ValidateDisplayName(request.DisplayName, nameof(request.DisplayName), errors);
-
         ValidDeck? deck = null;
         if (!TryValidateDeck(request.DeckKind, request.CustomDeck, requireKind: false, out deck, out var deckErrors))
         {
@@ -80,7 +77,7 @@ internal static class RoomRequestValidation
             return false;
         }
 
-        valid = new ValidCreateRoom(name, displayName!, deck!.DeckKind, deck.CustomDeck, passphrase, timer);
+        valid = new ValidCreateRoom(name, deck!.DeckKind, deck.CustomDeck, passphrase, timer);
         return true;
     }
 
@@ -96,8 +93,6 @@ internal static class RoomRequestValidation
             errors[""] = ["A JSON request body is required."];
             return false;
         }
-
-        var displayName = ValidateDisplayName(request.DisplayName, nameof(request.DisplayName), errors);
 
         var role = request.Role ?? ParticipantRole.Voter;
         if (role == ParticipantRole.Facilitator)
@@ -117,7 +112,7 @@ internal static class RoomRequestValidation
             return false;
         }
 
-        valid = new ValidJoinRoom(displayName!, role, passphrase);
+        valid = new ValidJoinRoom(role, passphrase);
         return true;
     }
 
@@ -160,18 +155,6 @@ internal static class RoomRequestValidation
 
         valid = new ValidDeck(kind, cards);
         return true;
-    }
-
-    private static string? ValidateDisplayName(string? value, string field, Dictionary<string, string[]> errors)
-    {
-        var displayName = (value ?? string.Empty).Trim();
-        if (displayName.Length is 0 or > MaxDisplayNameLength || displayName.Any(char.IsControl))
-        {
-            errors[field] = [$"DisplayName is required and must be at most {MaxDisplayNameLength} characters."];
-            return null;
-        }
-
-        return displayName;
     }
 
     private static string? ValidatePassphrase(string? value, string field, Dictionary<string, string[]> errors)

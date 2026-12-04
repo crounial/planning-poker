@@ -23,7 +23,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
         await using var _ = api;
         using var facilitator = api.CreateClientFor(ada);
         var extra = await AddAsync(api, ada, "Extra");
-        await using var connection = api.CreateHubConnection(ada.Code, grace.Token, HttpTransportType.LongPolling);
+        await using var connection = api.CreateHubConnection(ada.Code, grace, HttpTransportType.LongPolling);
         var got = new TaskCompletionSource<StoriesChangedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
         connection.On<StoriesChangedEvent>("StoriesChanged", change => got.TrySetResult(change));
         await connection.StartAsync(Token);
@@ -122,7 +122,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
         }
 
         using var facilitator = api.CreateClientFor(ada);
-        using var anonymous = api.CreateClient();
+        using var anonymous = api.CreateSignedOutClient();
         using var missing = await ApiHarness.DeleteStoryAsync(facilitator, ada.Code, Guid.NewGuid(), Token);
         using var unauth = await ApiHarness.DeleteStoryAsync(anonymous, ada.Code, extra.Id, Token);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
@@ -144,7 +144,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
         using var voter = api.CreateClientFor(grace);
         (await ApiHarness.VoteAsync(facilitator, ada.Code, "3", Token)).EnsureSuccessStatusCode();
         (await ApiHarness.VoteAsync(voter, ada.Code, "5", Token)).EnsureSuccessStatusCode();
-        await using var connection = api.CreateHubConnection(ada.Code, grace.Token, HttpTransportType.LongPolling);
+        await using var connection = api.CreateHubConnection(ada.Code, grace, HttpTransportType.LongPolling);
         var got = new TaskCompletionSource<RoundReset>(TaskCreationOptions.RunContinuationsAsynchronously);
         connection.On<RoundReset>("RoundReset", reset => got.TrySetResult(reset));
         await connection.StartAsync(Token);
@@ -218,14 +218,14 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
     {
         var clock = new ManualClock();
         await using var api = await ApiHarness.StartAsync(sql, configure: Use(clock));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         using var facilitator = api.CreateClientFor(ada);
         using var voter = api.CreateClientFor(grace);
         var opened = clock.GetUtcNow();
         Assert.Equal(opened, Assert.Single((await SnapshotAsync(api, ada)).Stories).RoundStartedAt);
-        await using var connection = api.CreateHubConnection(ada.Code, ada.Token, HttpTransportType.LongPolling);
+        await using var connection = api.CreateHubConnection(ada.Code, ada, HttpTransportType.LongPolling);
         var casts = new List<VoteCastEvent>();
         connection.On<VoteCastEvent>("VoteCast", cast => { lock (casts) { casts.Add(cast); } });
         await connection.StartAsync(Token);
@@ -258,7 +258,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
     {
         var clock = new ManualClock();
         await using var api = await ApiHarness.StartAsync(sql, configure: Use(clock));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var facilitator = api.CreateClientFor(ada);
 
@@ -279,7 +279,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
     {
         var clock = new ManualClock();
         await using var api = await ApiHarness.StartAsync(sql, configure: Use(clock));
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         using var facilitator = api.CreateClientFor(ada);
         var second = await AddAsync(api, ada, "Second");
@@ -405,7 +405,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
     {
         var (api, ada, _, _) = await OpenAsync();
         await using var _ = api;
-        using var anonymous = api.CreateClient();
+        using var anonymous = api.CreateSignedOutClient();
         using var member = api.CreateClientFor(ada);
 
         using var refused = await ApiHarness.ListStoriesAsync(anonymous, ada.Code, "?tab=all", Token);
@@ -502,7 +502,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
         ParticipantSessionResponse Linus)> OpenAsync()
     {
         var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var linus = await JoinAsync(api, ada.Code, "Linus", ParticipantRole.Observer);
@@ -515,7 +515,7 @@ public sealed class StoryExtrasApiTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);

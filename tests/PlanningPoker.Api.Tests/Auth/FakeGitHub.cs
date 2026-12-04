@@ -121,6 +121,29 @@ internal sealed class FakeGitHub : HttpMessageHandler, IDisposable
 
     public FakeUser this[string login] => _users[login];
 
+    /// <summary>The account with this login, created when new, with the profile name set (null for none).</summary>
+    public FakeUser EnsureUser(string login, string? name)
+    {
+        var user = _users.GetOrAdd(login, l => new FakeUser(StableId(l), l, name));
+        user.Name = name;
+        return user;
+    }
+
+    /// <summary>
+    /// The same login always has the same GitHub id, on every fake and every restart, so a second host over the same
+    /// database sees the same person (ids handed out in order would give them to different people).
+    /// </summary>
+    private static long StableId(string login)
+    {
+        var hash = 17L;
+        foreach (var c in login.ToLowerInvariant())
+        {
+            hash = ((hash * 31) + c) % 900_000_000L;
+        }
+
+        return 100_000_000L + hash;
+    }
+
     public FakeUser Add(FakeUser user)
     {
         _users[user.Login] = user;

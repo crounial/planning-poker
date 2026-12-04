@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PlanningPoker.Domain.Rooms;
+using PlanningPoker.Domain.Users;
+using PlanningPoker.Infrastructure.Persistence;
 
 namespace PlanningPoker.Api.Tests.Persistence;
 
@@ -324,37 +326,59 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
     }
 
     [Fact]
-    public async Task Display_names_are_unique_per_room_ignoring_case_but_reusable_across_rooms()
+    public async Task Display_names_may_repeat_in_a_room_but_a_person_may_be_in_a_room_only_once()
     {
         var connectionString = await sql.CreateMigratedDatabaseAsync();
         var token = TestContext.Current.CancellationToken;
-        var first = NewRoom("NAME01");
-        NewParticipant(first, "Ada", ParticipantRole.Facilitator);
-        var second = NewRoom("NAME02");
-        NewParticipant(second, "Ada", ParticipantRole.Facilitator);
-
         await using var context = SqlServerFixture.CreateContext(connectionString);
-        context.Rooms.AddRange(first, second);
+        var alexOne = NewUser(context, 1, "alex-one");
+        var alexTwo = NewUser(context, 2, "alex-two");
+        var room = NewRoom("NAME01");
+        NewParticipant(room, "Alex", ParticipantRole.Facilitator, alexOne);
+        NewParticipant(room, "Alex", ParticipantRole.Voter, alexTwo);
+        context.Rooms.Add(room);
         await context.SaveChangesAsync(token);
 
-        NewParticipant(first, "ADA", ParticipantRole.Voter);
-        await AssertViolatesAsync("IX_Participants_RoomId_DisplayName", () => context.SaveChangesAsync(token));
+        Assert.Equal(2, await context.Participants.CountAsync(p => p.DisplayName == "Alex", token));
+
+        NewParticipant(room, "Alex again", ParticipantRole.Voter, alexTwo);
+        await AssertViolatesAsync(UniqueViolations.ParticipantUserIndex, () => context.SaveChangesAsync(token));
     }
 
     [Fact]
-    public async Task Token_hashes_are_unique()
+    public async Task A_room_has_at_most_one_facilitator_whatever_races()
     {
         var connectionString = await sql.CreateMigratedDatabaseAsync();
         var token = TestContext.Current.CancellationToken;
-        var room = NewRoom("TOKEN1");
-        var ada = NewParticipant(room, "Ada", ParticipantRole.Facilitator);
-        var grace = NewParticipant(room, "Grace", ParticipantRole.Voter);
-        grace.TokenHash = ada.TokenHash;
-
         await using var context = SqlServerFixture.CreateContext(connectionString);
-        context.Rooms.Add(room);
+        var room = NewRoom("ONEFAC");
+        NewParticipant(room, "Ada", ParticipantRole.Facilitator, NewUser(context, 1, "ada"));
+        NewParticipant(room, "Grace", ParticipantRole.Voter, NewUser(context, 2, "grace"));
+        var other = NewRoom("ONEFAC2");
+        NewParticipant(other, "Linus", ParticipantRole.Facilitator, NewUser(context, 3, "linus"));
+        context.Rooms.AddRange(room, other);
+        await context.SaveChangesAsync(token);
 
-        await AssertViolatesAsync("IX_Participants_TokenHash", () => context.SaveChangesAsync(token));
+        // Promoting a second one without demoting the first is refused by the database.
+        var grace = await context.Participants.SingleAsync(p => p.DisplayName == "Grace", token);
+        grace.Role = ParticipantRole.Facilitator;
+        await AssertViolatesAsync(UniqueViolations.FacilitatorIndex, () => context.SaveChangesAsync(token));
+    }
+
+    [Fact]
+    public async Task Participants_from_before_sign_in_need_no_user_and_are_not_constrained_by_it()
+    {
+        var connectionString = await sql.CreateMigratedDatabaseAsync();
+        var token = TestContext.Current.CancellationToken;
+        await using var context = SqlServerFixture.CreateContext(connectionString);
+        var room = NewRoom("LEGACY");
+        NewParticipant(room, "Ada", ParticipantRole.Facilitator, user: null);
+        NewParticipant(room, "Grace", ParticipantRole.Voter, user: null);
+        context.Rooms.Add(room);
+        await context.SaveChangesAsync(token);
+
+        Assert.True((await context.Rooms.SingleAsync(token)).IsArchived);
+        Assert.Equal(2, await context.Participants.CountAsync(p => p.UserId == null, token));
     }
 
     /// <summary>Asserts the save failed because of the named SQL Server constraint or index.</summary>
@@ -375,7 +399,7 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
         CreatedAt = _now,
     };
 
-    private static Participant NewParticipant(Room room, string name, ParticipantRole role)
+    private static Participant NewParticipant(Room room, string name, ParticipantRole role, User? user = null)
     {
         var participant = new Participant
         {
@@ -383,12 +407,29 @@ public sealed class RoomPersistenceTests(SqlServerFixture sql)
             Room = room,
             DisplayName = name,
             Role = role,
-            TokenHash = ParticipantToken.Create().Hash,
+            User = user,
             JoinedAt = _now,
             LastSeenAt = _now,
         };
         room.Participants.Add(participant);
         return participant;
+    }
+
+    private static User NewUser(PlanningPokerDbContext context, long gitHubId, string login)
+    {
+        var user = new User
+        {
+            Id = Guid.NewGuid(),
+            GitHubUserId = gitHubId,
+            Login = login,
+            AvatarUrl = "https://avatars.example.test/" + login,
+            MembershipState = MembershipState.Active,
+            MembershipCheckedAt = _now,
+            CreatedAt = _now,
+            LastLoginAt = _now,
+        };
+        context.Users.Add(user);
+        return user;
     }
 
     private static Story NewStory(Room room, string title)

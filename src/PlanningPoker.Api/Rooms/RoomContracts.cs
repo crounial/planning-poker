@@ -5,36 +5,52 @@ namespace PlanningPoker.Api.Rooms;
 
 /// <summary>Body of <c>POST /api/rooms</c>.</summary>
 /// <param name="Name">Room name, 1 to 100 characters.</param>
-/// <param name="DisplayName">The facilitator's display name, 1 to 50 characters.</param>
 /// <param name="DeckKind">Fibonacci (default), TShirt, or Custom.</param>
 /// <param name="CustomDeck">2 to 20 distinct card labels. Required for Custom, not allowed otherwise.</param>
 /// <param name="Passphrase">Optional join passphrase, 4 to 100 characters.</param>
 /// <param name="TimerSecondsDefault">Default round timer in seconds, 0 (off) to 3600.</param>
 public sealed record CreateRoomRequest(
     string? Name,
-    string? DisplayName,
     DeckKind? DeckKind,
     IReadOnlyList<string>? CustomDeck,
     string? Passphrase,
     int? TimerSecondsDefault);
 
-/// <summary>Body of <c>POST /api/rooms/{code}/join</c>.</summary>
-/// <param name="DisplayName">1 to 50 characters; unique within the room (case-insensitive).</param>
-/// <param name="Role">Voter (default) or Observer.</param>
-/// <param name="Passphrase">Required when the room has a passphrase.</param>
-public sealed record JoinRoomRequest(string? DisplayName, ParticipantRole? Role, string? Passphrase);
+/// <summary>Body of <c>POST /api/rooms/{code}/join</c>. The name and avatar come from the signed-in GitHub account.</summary>
+/// <param name="Role">Voter (default) or Observer. Ignored when the person is already in the room (they keep their role).</param>
+/// <param name="Passphrase">Required when the room has a passphrase and the person is not in the room yet.</param>
+public sealed record JoinRoomRequest(ParticipantRole? Role, string? Passphrase);
 
 /// <summary>
-/// Returned once when a room is created or joined. <see cref="Token"/> is also set as an HTTP-only cookie;
-/// it is shown here so it can be saved and later sent as <c>Authorization: Bearer</c>. It is not stored in
-/// readable form and cannot be shown again.
+/// Returned when a room is created (201), joined (201) or rejoined (200). Who you are comes from the sign-in
+/// session; there is no token to keep.
 /// </summary>
 public sealed record ParticipantSessionResponse(
     string Code,
     Guid ParticipantId,
     string DisplayName,
-    ParticipantRole Role,
-    string Token);
+    ParticipantRole Role);
+
+/// <summary>Body of <c>POST /api/rooms/{code}/facilitator</c>.</summary>
+/// <param name="ParticipantId">Omit (or send your own id) to take the facilitator role. Another participant's id hands it to them (current facilitator only; they must be online).</param>
+public sealed record FacilitatorChangeRequest(Guid? ParticipantId);
+
+/// <summary>One line of a room's facilitator history. Names are the participants' display names.</summary>
+public sealed record FacilitatorActivityInfo(
+    FacilitatorChangeKind Kind,
+    DateTimeOffset At,
+    Guid? FromParticipantId,
+    string? FromName,
+    Guid ToParticipantId,
+    string ToName,
+    Guid ByParticipantId,
+    string ByName);
+
+/// <summary>
+/// Pushed to the room when the facilitator role moves. <see cref="Revision"/> counts the changes of this room (the
+/// first facilitator is revision 1), so a client can tell an old message from a new one.
+/// </summary>
+public sealed record FacilitatorChangedEvent(int Revision, FacilitatorActivityInfo Change);
 
 /// <summary>
 /// Everything one participant needs to draw the room. While a round is being voted on, other people's cards are
@@ -49,6 +65,8 @@ public sealed record ParticipantSessionResponse(
 /// <param name="CurrentStoryId">The story being estimated, or null when there is none.</param>
 /// <param name="Result"></param>
 /// <param name="Timer">The current countdown, including remaining seconds and (when running) when it ends.</param>
+/// <param name="FacilitatorActivity">The latest facilitator changes, newest first.</param>
+/// <param name="FacilitatorRevision">How many facilitator changes this room has had (see <see cref="FacilitatorChangedEvent"/>).</param>
 public sealed record RoomSnapshot(
     RoomInfo Room,
     YouInfo You,
@@ -57,7 +75,9 @@ public sealed record RoomSnapshot(
     StoryCounts StoryCounts,
     Guid? CurrentStoryId,
     RevealedResult? Result,
-    TimerInfo Timer);
+    TimerInfo Timer,
+    IReadOnlyList<FacilitatorActivityInfo> FacilitatorActivity,
+    int FacilitatorRevision);
 
 /// <param name="Code"></param>
 /// <param name="Name"></param>
@@ -85,7 +105,15 @@ public sealed record RoomInfo(
 /// <param name="DisplayName"></param>
 /// <param name="Role"></param>
 /// <param name="Vote">This participant's own card for the current round, or null if they have not voted.</param>
-public sealed record YouInfo(Guid ParticipantId, string DisplayName, ParticipantRole Role, string? Vote);
+/// <param name="Login">The GitHub login, null for someone from before sign-in.</param>
+/// <param name="AvatarUrl">The GitHub avatar, null for someone from before sign-in.</param>
+public sealed record YouInfo(
+    Guid ParticipantId,
+    string DisplayName,
+    ParticipantRole Role,
+    string? Vote,
+    string? Login = null,
+    string? AvatarUrl = null);
 
 /// <param name="Id"></param>
 /// <param name="DisplayName"></param>
@@ -94,6 +122,8 @@ public sealed record YouInfo(Guid ParticipantId, string DisplayName, Participant
 /// <param name="JoinedAt"></param>
 /// <param name="HasVoted">Whether this participant has a card in for the current round (never which card).</param>
 /// <param name="VoteLatencySeconds">Whole seconds from the round opening to this person's current card (it moves if they change their card). Null when they have not voted or the round's start was not recorded. Never says which card.</param>
+/// <param name="Login">The GitHub login, which tells two people with the same display name apart.</param>
+/// <param name="AvatarUrl">The GitHub avatar picture URL.</param>
 public sealed record ParticipantInfo(
     Guid Id,
     string DisplayName,
@@ -101,7 +131,9 @@ public sealed record ParticipantInfo(
     bool IsConnected,
     DateTimeOffset JoinedAt,
     bool HasVoted,
-    int? VoteLatencySeconds = null);
+    int? VoteLatencySeconds = null,
+    string? Login = null,
+    string? AvatarUrl = null);
 
 /// <param name="Id"></param>
 /// <param name="Title"></param>
@@ -210,7 +242,10 @@ public sealed record TimerChangedEvent(TimerInfo Timer);
 public sealed record RoomClosedEvent(DateTimeOffset ClosedAt);
 
 /// <summary>The room's stories and every voting round, for the history view and for export.</summary>
-public sealed record RoomHistory(HistoryRoomInfo Room, IReadOnlyList<HistoryStory> Stories);
+public sealed record RoomHistory(
+    HistoryRoomInfo Room,
+    IReadOnlyList<HistoryStory> Stories,
+    IReadOnlyList<FacilitatorActivityInfo> FacilitatorChanges);
 
 public sealed record HistoryRoomInfo(
     string Code,
@@ -266,9 +301,11 @@ public sealed record HistoryRound(
 /// <param name="Role"></param>
 /// <param name="Card">The card they chose, or null while this round is still hidden.</param>
 /// <param name="SubmittedAt"></param>
+/// <param name="Login">The GitHub login, null for someone from before sign-in.</param>
 public sealed record HistoryVote(
     Guid ParticipantId,
     string DisplayName,
     ParticipantRole Role,
     string? Card,
-    DateTimeOffset SubmittedAt);
+    DateTimeOffset SubmittedAt,
+    string? Login = null);

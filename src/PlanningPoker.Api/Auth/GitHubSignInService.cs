@@ -19,6 +19,7 @@ internal sealed class GitHubSignInService(
     GitHubApiClient api,
     PlanningPokerDbContext db,
     IOptions<GitHubOptions> options,
+    IEnumerable<ISessionRevocationListener> listeners,
     TimeProvider clock)
 {
     public async Task<SignInOutcome> SignInAsync(string accessToken, CancellationToken cancellationToken)
@@ -65,6 +66,10 @@ internal sealed class GitHubSignInService(
         {
             known.MembershipState = MembershipState.Revoked;
             await db.SaveChangesAsync(cancellationToken);
+            foreach (var listener in listeners)
+            {
+                await listener.UserRevokedAsync(known.Id, cancellationToken);
+            }
         }
     }
 

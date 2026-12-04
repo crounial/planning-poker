@@ -200,11 +200,12 @@ public sealed class HistoryApiTests(SqlServerFixture sql)
     {
         var (api, ada, _, _) = await OpenAsync();
         await using var _ = api;
-        using var client = api.CreateClient();
+        using var client = api.CreateSignedOutClient();
+        using var signedIn = api.CreateUser("Grace");
 
         using var history = await ApiHarness.GetHistoryAsync(client, ada.Code, Token);
         using var csv = await ApiHarness.ExportCsvAsync(client, ada.Code, Token);
-        using var missing = await ApiHarness.GetHistoryAsync(client, "ZZZZZZ", Token);
+        using var missing = await ApiHarness.GetHistoryAsync(signedIn, "ZZZZZZ", Token);
         Assert.Equal(HttpStatusCode.Unauthorized, history.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, csv.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
@@ -215,7 +216,7 @@ public sealed class HistoryApiTests(SqlServerFixture sql)
     {
         var (api, ada, grace, _) = await OpenAsync();
         await using var _ = api;
-        await using var graceHub = api.CreateHubConnection(ada.Code, grace.Token);
+        await using var graceHub = api.CreateHubConnection(ada.Code, grace);
         var closed = new TaskCompletionSource<RoomClosedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
         graceHub.On<RoomClosedEvent>("RoomClosed", ev => closed.TrySetResult(ev));
         await graceHub.StartAsync(Token);
@@ -238,7 +239,7 @@ public sealed class HistoryApiTests(SqlServerFixture sql)
         ParticipantSessionResponse Linus)> OpenAsync()
     {
         var api = await ApiHarness.StartAsync(sql);
-        using var client = api.CreateClient();
+        using var client = api.CreateUser("Ada");
         var ada = await ApiHarness.NewRoomAsync(client, cancellationToken: Token);
         var grace = await JoinAsync(api, ada.Code, "Grace");
         var linus = await JoinAsync(api, ada.Code, "Linus", ParticipantRole.Observer);
@@ -251,7 +252,7 @@ public sealed class HistoryApiTests(SqlServerFixture sql)
         string name,
         ParticipantRole role = ParticipantRole.Voter)
     {
-        using var client = api.CreateClient();
+        using var client = api.CreateUser(name);
         using var response = await ApiHarness.JoinAsync(client, code, new { displayName = name, role }, Token);
         response.EnsureSuccessStatusCode();
         return await ApiHarness.ReadAsync<ParticipantSessionResponse>(response, Token);
