@@ -660,10 +660,8 @@ reason without any token in it (for example `Looking up the app's installation o
 which means the app is not installed on the organization, or `The app's installation belongs to a different
 account than GitHub:Organization`).
 
-For Azure later: a second (production) GitHub App owned by the organization, a Key Vault holding the client secret
-and the private key (the base64 form is about 2 KB; Key Vault secrets can be 25 KB), App Service settings that are
-Key Vault references for `GitHub__ClientSecret` and `GitHub__PrivateKey`, plain settings for `GitHub__Organization`
-and `GitHub__ClientId`, and the Azure callback URL registered on that app.
+For Azure: a second (production) GitHub App, Key Vault references for the secrets and the settings to check are in
+[GitHub sign-in in Azure](#github-sign-in-in-azure-chunk-g7).
 
 The Content-Security-Policy allows images from `https://avatars.githubusercontent.com` (account avatars) and
 nothing else new. The access-denied page is served by the API with status **403** (the Angular route of the same
@@ -747,8 +745,11 @@ description's headings start two levels below the story title.
 person's own permissions. Any signed-in member can therefore put the title (and, from G5, the description) of any
 issue in **any repository the app is installed on** in front of a room, even a private repository they cannot open
 themselves. Install the app only on the repositories whose issues the team is happy to share in a room (the
-installation's "Only select repositories" setting), and give the app only the **Issues: read-only** and **Pull
-requests: read-only** permissions. `Security:RateLimits:GitHubFetchesPerUserPerMinute` (default 60, so a 50-link paste fits) limits how
+installation's "Only select repositories" setting), and give the app only the **Issues: read-only** (repository) and
+**Members: read-only** (organization) permissions. GitHub's own reference for "Get an issue" lists **Issues (read)**
+as the only repository permission it needs, and it answers pull requests too, so **Pull requests is not
+granted**. If the organization uses **SAML single sign-on**, people must start an active SAML session for it before they
+sign in, otherwise GitHub refuses the membership check and they land on the 403 page ("blocked"). `Security:RateLimits:GitHubFetchesPerUserPerMinute` (default 60, so a 50-link paste fits) limits how
 often one person can make the server call GitHub.
 
 ## The room page
@@ -816,6 +817,9 @@ production ones.
 | `Security:RateLimits:RequestsPerMinute`     | `600`   | All `/api` calls per client (health checks are exempt)                                                   |
 | `Security:RateLimits:CreateRoomsPerMinute`  | `20`    | `POST /api/rooms` per client                                                                             |
 | `Security:RateLimits:GitHubFetchesPerUserPerMinute` | `60` | GitHub issue fetches (add and refresh) per signed-in user                                     |
+| `Security:RateLimits:GitHubFetchesPerUserPerHour` | `600` | The same per signed-in user per hour. The organization shares one hourly GitHub budget for the app (at least 5,000 an hour), so one person must not be able to use most of it |
+| `Security:RateLimits:SignInRequestsPerMinute` | `120` | Requests to `/api/auth/github/*` (sign-in start and callback; each finished sign-in makes three calls to GitHub) per client. They use this bucket instead of the general one |
+| `Security:AllowedOrigins`                  | none    | Extra browser origins (`https://host`, no path) allowed to open the real-time connection. The site's own origin is always allowed; leave empty in production |
 | `Security:RateLimits:PassphraseFailuresPerClient` | `5` | Wrong passphrases per client and room before that client is locked out                                  |
 | `Security:RateLimits:PassphraseFailuresPerRoom`   | `100` | Wrong passphrases per room (all clients) before guessing is paused                                |
 | `Security:RateLimits:PassphraseWindowMinutes`     | `15`  | Lock-out window; a correct passphrase clears that client's count                                  |
@@ -838,10 +842,40 @@ Notes:
 - **Logging:** Production writes one JSON object per line to the console. Request logs hold only the method,
   route template, status, and duration: no query strings, headers, cookies, bodies, tokens, token hashes, or
   passphrases (a test checks this). Health probes log at `Debug`.
+- **Security events** are logged without secrets: a sign-in (`Signed in <login>`), a refused sign-in (`Sign-in
+  refused for <login>: not-member`), a revoked member, a change of facilitator (room and participant ids), every
+  `429` (the route, never the address), a GitHub fetch limit reached (user id), a real-time connection from another
+  origin, and a failed installation-token refresh. Only public GitHub logins and our own ids appear.
+- **Real-time origin check:** a browser sends an `Origin` header with a WebSocket or `negotiate` request. The hub
+  answers `403` when it is not the site's own origin or one in `Security:AllowedOrigins` (defence in depth: the
+  session cookie is already `SameSite=Lax`). Requests without the header (tools, tests) are left to the session check.
 - **One-folder build:** `dotnet publish src/PlanningPoker.Api -c Release -p:BuildWeb=true -o publish` also
   runs the Angular production build and puts it in `publish/wwwroot`. The API then serves the app, deep links
   such as `/r/ABC234` fall back to `index.html`, `index.html` is never cached and hashed assets are cached for a
   year. Without `-p:BuildWeb=true` only the API is published.
+
+## Security review (chunk G7)
+
+The security review items of [docs/github-plan.md](docs/github-plan.md) (section 9) were walked against the finished
+code, each with a result (pass, fixed, or accepted) and the test or file that shows it: see
+"G7 security review" in the plan. What it changed:
+
+- the real-time connection refuses a browser page from another origin (`Security:AllowedOrigins` for exceptions);
+- the sign-in endpoints have their own rate limit (`Security:RateLimits:SignInRequestsPerMinute`, 120: a team behind
+  one office address can all sign in at the start of a meeting), and each
+  person has an hourly cap on GitHub fetches as well as the per-minute one (`GitHubFetchesPerUserPerHour`), so one
+  member cannot use up the organization's shared GitHub budget;
+- Production logs a warning when `GitHub:AllowCustomEndpoints` (a test-only switch) is on;
+- adding or editing a story checks who is asking before it looks at what was sent;
+- security events are logged (see [Hardening](#hardening-and-production-settings));
+- the README no longer asks for the unneeded **Pull requests** permission;
+- `scripts/scan-secrets.sh` looks through the repository for private keys, GitHub and Azure credentials, local paths
+  and personal e-mail addresses. Run it before every push.
+
+Tests that keep it so (`SecurityReviewTests`): every API route except health, `me`, `login` and `logout` answers
+`401` without a session (the routes are enumerated from the running app, so a new route that forgets the check fails);
+every unsafe route answers `400` without the anti-forgery header; the hub origin rules; the sign-in rate limit; and
+the security log lines.
 
 ## Deploying to Azure (App Service and Azure SQL)
 
@@ -877,6 +911,9 @@ memory; scaling out needs a backplane first.
    connection string in **Key Vault** and set the app setting to a Key Vault reference
    (`@Microsoft.KeyVault(SecretUri=...)`) with the identity allowed to read secrets. Optional tuning uses the
    `Security__...` names from the [table above](#hardening-and-production-settings).
+
+   The GitHub sign-in needs a second GitHub App, a Key Vault and four more settings, and **Production refuses to
+   start** without them. Do [GitHub sign-in in Azure](#github-sign-in-in-azure-chunk-g7) before step 6.
 4. **Web app settings.** Turn **Web sockets** on (SignalR), **Always On** on (B1 and up), **HTTPS Only** on, and
    the minimum TLS version to 1.2. Set the **health check path** to `/api/health` (liveness). Prefer that to
    `/api/health/ready`: a short database outage should not make the platform restart the app. Use
@@ -905,6 +942,98 @@ memory; scaling out needs a backplane first.
 7. **Check.** Open `https://<web-app-name>.azurewebsites.net/api/health/ready` (expect `{"status":"ok"}`), then
    create a room and join it from a second browser. Look at **Log stream** for the JSON logs: startup warnings
    name any setting still missing (`AllowedHosts`, `RequireHttps`, forwarded headers).
+
+### GitHub sign-in in Azure (chunk G7)
+
+Who does what: registering and installing the GitHub App needs an **organization owner** (or a member the owners made
+a GitHub App manager); the vault and the app settings need rights on the Azure resource group. No secret goes in the
+repository, a ticket, a chat or a screenshot, and none is ever typed into the app settings as plain text.
+
+1. **Register a production GitHub App** owned by the organization, separate from your development app (a leaked
+   development key then reaches nothing in production, and the callback URLs differ). Organization **Settings**,
+   **Developer settings**, **GitHub Apps**, **New GitHub App**:
+   - Name: for example `<org>-planning-poker`. Homepage URL: the site's URL.
+   - **Callback URL:** one, exactly `https://<site-host>/api/auth/github/callback`, where `<site-host>` is the host
+     people open (`<web-app-name>.azurewebsites.net` or your custom domain). HTTPS only, no wildcard, no fragment,
+     and **no `localhost` address on this app**. When you add a custom domain later, add its callback as a second URL
+     (an app may have up to 10) and keep `AllowedHosts` in step.
+   - **Expire user authorization tokens** ticked; **Request user authorization (OAuth) during installation** and
+     **Enable Device Flow** off; **Webhook, Active** unticked.
+   - Permissions: repository **Issues: Read-only** and organization **Members: Read-only**. Nothing else.
+   - **Where can this GitHub App be installed?** **Only on this account.**
+   - Copy the **Client ID**; **Generate a new client secret** and **Generate a private key** (a `.pem` downloads).
+   - **Install App** on the organization, **Only select repositories**: only the repositories whose issues the team
+     is happy to share in a room (see the privacy note under [GitHub issue stories](#github-issue-stories-chunks-g4-to-g6)).
+2. **Put the two secrets in a Key Vault.** Create a Key Vault (Standard, **Azure role-based access control**). Give
+   yourself **Key Vault Secrets Officer** on it for the next commands, then store the secrets from files, so they do not
+   appear in the command line or the shell history:
+
+   ```powershell
+   # the private key as base64 of the .pem file, the form the app reads most easily
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\<app>.private-key.pem")) | Set-Content -NoNewline key.b64
+   az keyvault secret set --vault-name <vault> --name github-private-key --file key.b64
+   # the client secret: put it alone in secret.txt first (no trailing newline)
+   az keyvault secret set --vault-name <vault> --name github-client-secret --file secret.txt
+   Remove-Item key.b64, secret.txt
+   ```
+
+   On Linux or macOS write the base64 with `base64 -w0 app.private-key.pem > key.b64` (`base64 -i file` on macOS).
+   Then give the web app's **managed identity** the role **Key Vault Secrets User** on the vault. If you restrict the
+   vault's network, the web app must still be able to reach it (virtual network integration), or the references
+   below stay unresolved and the app refuses to start.
+3. **App settings** (the `GitHub__` names are the `GitHub:` settings of [the table above](#settings-github-section-environment-variables-use-__)):
+
+   | Name                         | Value                                                                                          |
+   | ---------------------------- | ---------------------------------------------------------------------------------------------- |
+   | `GitHub__Organization`       | `<org-login>` (a plain setting, **never guessed**: Production refuses to start without it)     |
+   | `GitHub__ClientId`           | `<client id>` (plain; the client ID is not a secret)                                           |
+   | `GitHub__ClientSecret`       | `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/github-client-secret/)` |
+   | `GitHub__PrivateKey`         | `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/github-private-key/)`   |
+   | `Security__RequireTrustedTypes` | `false` for now (see below)                                                                 |
+
+   The references have no version at the end, so App Service picks up a new secret version by itself (it checks
+   daily; restarting the app picks it up at once). In the portal each reference shows whether it resolved. **Do not
+   set** `GitHub__AuthorizeEndpoint`, `TokenEndpoint`, `ApiBaseUrl` or `AllowCustomEndpoints`: Production refuses
+   anything but github.com. If a value is still the literal `@Microsoft.KeyVault(` text (no access, wrong name, the
+   vault unreachable), the app **refuses to start** and the log names the setting, never its value.
+4. **Check after the first start** (Log stream and a browser):
+   - `GET /api/auth/me` answers `"enabled": true` with the organization. Sign in with your account; sign in with
+     an account that is not in the organization and expect the 403 page. The log says `Signed in <login>` and
+     `Sign-in refused for <login>: not-member`.
+   - After 15 minutes the log must say `Membership re-check: 1 checked, 1 confirmed`, and once, `Found the
+     organization's installation (repository selection: selected)`. To see it sooner, set `GitHub__ReCheckInterval`
+     to `00:00:30` for one try and remove it again. `Could not re-confirm <login> (Redirected)` means GitHub cannot
+     show the installation your membership: tell the maintainers (plan 2.6).
+   - Restart the web app and reload: you should still be signed in (the sign-in cookie is sealed with ASP.NET Core's
+     key ring, which App Service for Linux keeps under `/home`). If every restart signs everyone out, the key ring
+     is not persisted: report it.
+   - If GitHub shows "The redirect_uri is not associated with this application", the callback URL on the app is not
+     the one the site sends: check the host in the address bar, that **HTTPS Only** is on, and that forwarded headers
+     are on (the Production default).
+5. **Trusted Types (recommended, staged).** `Security__RequireTrustedTypes=true` adds `require-trusted-types-for
+   'script'` to the page's Content Security Policy, so the browser refuses any string handed to an HTML or script
+   sink that Angular's own sanitizer did not vouch for. The app, including the issue description panel, runs under it
+   in the automated tests, but only the paths those tests walk were checked, so turn it on in **staging first**
+   (a second web app on the same code, or a deployment slot):
+   1. Set it to `true` there and open the browser console.
+   2. Walk the app once: sign in, create and join a room, vote and reveal, add one story and a bulk paste of several
+      links, open a story with a long description with a table, a task list and a code block, open Settings and
+      History, and download an export.
+   3. Any `This document requires 'TrustedHTML' assignment` or `Refused to ...` message in the console is a bug: leave
+      the setting off in production and report it. With a clean console, set it in production. Switching it back
+      off is the whole rollback (changing an app setting restarts the app).
+6. **Rotation.** Nothing in the app stores a person's GitHub token (it is revoked in the sign-in callback), so
+   there is nothing to rotate for people.
+   - **Private key** (a GitHub App can hold up to 25, which allows rotation without downtime): on the app's settings
+     page generate a **new** private key; store it as a **new version** of `github-private-key` (as in step 2);
+     restart the web app; confirm a `Membership re-check` line without errors; then **delete the old key** on GitHub.
+     The installation tokens the app holds are in memory and last one hour.
+   - **Client secret:** GitHub lets an app hold more than one client secret (see the app's settings page): generate a
+     new one, store it as a new version of `github-client-secret`, restart, check that signing in works, then delete
+     the old one.
+   - **If a key or secret may have leaked:** delete it on GitHub first, then generate, store and restart as above.
+     Without a private key the app still signs people in; the 15-minute re-check and issue fetches stop until the new
+     key is in, and sessions then end by themselves after the 2-hour grace period.
 
 For a custom domain, add the domain and a managed certificate in App Service and put the host name in
 `AllowedHosts`. To tighten trust in forwarded headers, replace `AllowAnyProxy` with `KnownNetworks`.

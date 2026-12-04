@@ -1,8 +1,8 @@
 # Planning Poker — Design and Implementation Plan
 
-**Repo:** [crounial/planning-poker](https://github.com/crounial/planning-poker) (private, default branch `main`)  
+**Repo:** [crounial/planning-poker](https://github.com/crounial/planning-poker) (public, default branch `main`)  
 **Audience:** crowndog (Windows, America/Chicago)  
-**Status:** Planning only. No application code in this change. Approval requested on the remaining open decisions before implementation starts.  
+**Status:** Originally the planning document, kept as the design history. The app is built: chunks 1 to 12 of section 13, then the GitHub sign-in and GitHub-issue stories (G1 to G7, see `docs/github-plan.md`). The text below is the original plan except where a note says it was replaced.  
 **Versions and prices checked:** 3 December 2026, America/Chicago.  
 **Decided by crowndog:** .NET 10 LTS, Azure SQL Database (not the previously proposed alternative), and indefinite storage of results (no automatic purge).
 
@@ -12,7 +12,7 @@ This document is the design and a chunked implementation plan for a planning pok
 
 ## 1. Repository state
 
-Inspected on 3 December 2026 with `gh` (authenticated as crounial). The Cursor GitHub connector cannot see this private repository, so the tree, README, and issues were read with `gh` and a local clone at `/workspace/planning-poker`.
+Inspected on 3 December 2026 with `gh` (authenticated as crounial). At the time the repository was private and the Cursor GitHub connector could not see it, so the tree, README, and issues were read with `gh` and a local clone.
 
 `main` started as a single commit with only a short `README.md` (no application code, workflow, issues, or pull requests). This plan file is the only other document in the repo.
 
@@ -71,7 +71,7 @@ A facilitator creates a room, teammates join from a browser, the team estimates 
 
 ### Later (not v1, unless crowndog says otherwise)
 
-- Sign-in (Microsoft Entra ID / Microsoft accounts, or another provider) so facilitators get a “my rooms” list that survives devices and cleared cookies.
+- ~~Sign-in (Microsoft Entra ID / Microsoft accounts, or another provider)~~ **Done differently:** sign-in with GitHub for members of one organization, chunks G1 to G7 (`docs/github-plan.md`). A “my rooms” list is still not built.
 - Import from Jira or Azure DevOps. v1 is manual stories only; a CSV import can be a small follow-up if needed before a full tracker integration.
 - Multi-instance scale-out with Azure SignalR Service, room templates, Slack/Teams bots, official mobile apps.
 
@@ -239,6 +239,8 @@ Because results are stored indefinitely with no purge job, the database will gro
 
 If Basic feels tight, step up to **S0** (~$12.41 + $14.52 ≈ **$27/month**). General Purpose serverless is a poor default for this always-on SignalR app: if it does not pause, a 0.5 vCore minimum is around **$190/month** in compute alone at the East US list rate above — much more than Basic or S0. Other clouds can be cheaper; they are not the default here because the stack is .NET and Azure SQL.
 
+**Addendum for the GitHub sign-in (G7).** It adds no compute. The production GitHub App is free, and one **Azure Key Vault** (Standard) holds its two secrets (the client secret and the private key); Key Vault bills secret reads per 10,000 operations, which is pennies a month at this scale (check the current Azure price before relying on that). The app reads the secrets through App Service Key Vault references, so the web app's managed identity needs the *Key Vault Secrets User* role. GitHub's API calls (membership re-check every 15 minutes, issue fetches) cost nothing but share the organization's hourly GitHub budget, protected by per-person limits. Steps: README, "GitHub sign-in in Azure".
+
 GitHub Actions minutes for this private repo are likely to stay inside the included GitHub plan; confirm against [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) if usage grows.
 
 ---
@@ -392,7 +394,7 @@ Decisions 1, 3, and 9 are already decided by crowndog. Please confirm or overrid
 4. **Auth:** ~~Anonymous display-name rooms with a facilitator token~~ **replaced (crowndog, 4 December 2026, built in chunks G1 to G3):** members of one GitHub organization sign in with GitHub (a private GitHub App; no accounts of our own). A person *is* their participant (`Participant.UserId`, one per room), rooms have a creator (`CreatedByUserId`), and the facilitator role can move (take over, or hand to an online player) with a recorded history. There are no participant tokens. Rooms from before this change are kept and read as archived. See `docs/github-plan.md` and the README.
 5. **Story import:** **Not in v1.** Manual story list only. No Jira or Azure DevOps integration until a later approval. CSV import only if requested as a small follow-up.
 6. **Real time:** **SignalR** in-process on a single app instance. No Azure SignalR Service in v1.
-7. **Hosting:** **Azure App Service Linux B1 + Azure SQL Database Basic**, estimated **about $17/month** plus any extra backup/egress (East US list prices, see section 9). Use the official Azure SQL free offer only for early/dev cloud trials (no SLA, auto-pause and monthly caps). No deploy until you ask.
+7. **Hosting:** **Azure App Service Linux B1 + Azure SQL Database Basic**, estimated **about $17/month** plus any extra backup/egress (East US list prices, see section 9). Use the official Azure SQL free offer only for early/dev cloud trials (no SLA, auto-pause and monthly caps). No deploy until you ask. The deployment now also needs the GitHub App and Key Vault of the README section "GitHub sign-in in Azure".
 8. **Timer expiry:** **Notify only**, do not auto-reveal.
 9. **Retention — decided by crowndog:** Store results **indefinitely**. No automatic retention or purge job. The team will clean up the database manually when they deem it necessary.
 10. **Process:** Implement **chunk by chunk on `main`**, tests and CI green, progress report after each fast-forward push, commits as crounial. No force-push, PRs, or tags unless you approve them.

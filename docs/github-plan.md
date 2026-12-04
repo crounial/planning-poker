@@ -1,7 +1,9 @@
 # GitHub sign-in and GitHub-issue stories: plan
 
-Status: **approved by crowndog at `d32ec5c` with all the defaults. Chunks G1, G2 with G3 (pushed together), G4, G5 and G6 are built
-and pushed (see "G1 status", "G2/G3 status", "G4 status", "G5 status" and "G6 status" under section 11); G7 onward is not started.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
+Status: **approved by crowndog at `d32ec5c` with all the defaults. The core plan, chunks G1 to G7, is built and
+pushed** (see "G1 status", "G2/G3 status", "G4 status", "G5 status", "G6 status" and "G7 status" under section 11, and
+the per-item results in "G7 security review" under section 9). **The optional chunks G8 (image proxy), G9 (write the
+estimate back) and G10 (webhooks) are not started**; each needs its own approval.** First written on 4 December 2026 on top of `cfe61ac`; **revised the
 same day after crowndog's review of `fc7163c`** (see the next section).
 
 The request, verbatim from crowndog:
@@ -925,6 +927,42 @@ Checked at design time here and re-checked as a dedicated chunk (G7) against the
     facilitator changes, rate-limit hits, installation-token refresh failures (GitHub's best-practices list asks for
     authentication events, object reads and writes).
 
+### G7 security review (results)
+
+Every item above was walked against the finished code in chunk G7 (4 December 2026). "Pass" means the code already
+did it and a test or the named file shows it; "Fixed" means the review found a gap and it was closed in G7;
+"Accepted" means a known, reasoned limit that stays. Test names are in `tests/PlanningPoker.Api.Tests` unless noted.
+
+| # | Item | Result | Evidence and what changed |
+| - | ---- | ------ | ------------------------- |
+| 1 | OAuth: `state`, PKCE `S256`, exact `redirect_uri`, no wildcard or fragment callbacks, separate dev and prod apps | **Pass** | The built-in handler validates `state` with the correlation cookie (`A_callback_without_the_matching_correlation_cookie_is_refused`), PKCE `S256` is on (`Starting_a_sign_in_redirects_to_GitHub_with_PKCE_state_and_a_lax_correlation_cookie`), the code cannot be replayed, and the `redirect_uri` is built from the request host (https behind the proxy: `Behind_a_TLS_terminating_proxy_the_redirect_uri_is_https`) and must equal a URL registered on the app. The README registers one callback URL on the production app and none on `localhost`, and tells the maintainers to use two separate apps. |
+| 2 | Access control: fail-closed membership at sign-in, exact organization, role allowlist, re-check with revocation, 403 page and API, hub re-check, mandatory organization in Production | **Pass**, one ordering gap **fixed** | `MembershipPolicy` is a pure function with its own tests (`GitHubPureTests`: only `active` `admin` or `member` of exactly the configured organization, everything else refused; `When_GitHub_is_down_nobody_is_let_in`); the re-check (`RecheckApiTests`); every hub connect re-reads the user's state (`RoomMemberHandler`, `AccessRevokedHubTests`); `Production_refuses_to_start_with_a_missing_or_unresolved_GitHub_setting`; `There_is_no_default_organization`. **Found:** `POST` and `PATCH /api/rooms/{code}/stories` validated the body before they checked the session, so a signed-out caller got `400` instead of `401`. They check first now. New `SecurityReviewTests.Every_api_route_except_the_public_ones_refuses_a_caller_without_a_session` enumerates the routes the running app maps and calls each one without a session; a new route that forgets the check fails it. |
+| 3 | Identity keyed by GitHub numeric id; login only for display and the re-check | **Pass** | Unique index on `GitHubUserId` (`UserPersistenceTests`); `Signing_in_again_updates_the_profile_and_a_renamed_account_is_still_the_same_user`. A renamed login fails the re-check with `404` and is revoked: fail closed, as designed, and the person signs in again. |
+| 4 | Session: cookie flags, absolute 8 hours, fresh cookie at sign-in, anti-forgery on unsafe methods, hub origin check | **Pass**, hub origin **fixed** | `pp_session` is `HttpOnly`, `SameSite=Lax`, `Secure` when `RequireHttps`, never sliding (`The_session_ends_at_an_absolute_time_even_while_in_use`); there is no pre-sign-in session, so there is nothing to fixate, and each sign-in issues a new ticket. Anti-forgery: `Signing_out_needs_the_CSRF_header_and_then_ends_the_session`, `A_cross_site_form_post_cannot_sign_the_member_out`, and new `Every_unsafe_api_route_refuses_a_request_without_the_anti_forgery_header` (every `POST`, `PUT`, `PATCH` and `DELETE` route, enumerated from the app). **Found:** the hub had no origin check and relied on `SameSite=Lax` alone (a sibling host name is the same site). `/hubs` now answers `403` to a request whose `Origin` is not the site's own or listed in `Security:AllowedOrigins` (`The_hub_refuses_a_page_from_another_origin_even_with_a_valid_session`, `The_hub_accepts_an_origin_listed_in_the_settings_and_nothing_else`). |
+| 5 | Open redirect | **Pass** | `ReturnUrl.Sanitize` keeps only a local path (`The_return_address_cannot_send_the_browser_off_site`, `GitHubPureTests`: `//`, `\`, control characters, schemes, `/api/` and `/hubs/` all become `/`). |
+| 6 | Credential confidentiality: user tokens only in the callback, revoked; private key never logged, stored, sent to the browser; unresolved Key Vault references refused; installation tokens in memory only | **Pass** | `The_users_GitHub_token_is_never_stored_and_is_revoked_at_GitHub`; the private key is read in one place (`InstallationTokenProvider`) and appears in no DTO, log or table (`Nothing_secret_reaches_the_logs_during_a_sign_in`, `Logs_never_contain_a_session_a_github_token_or_a_passphrase`, `An_unreadable_key_fails_without_echoing_what_was_given`); `An_unresolved_key_vault_reference_is_a_problem_even_outside_production`; installation tokens live in the provider's memory with a five-minute margin. Rotation steps are now in the README (Azure, step 6). |
+| 7 | Least privilege | **Fixed** (documentation) | The code calls only `GET /user`, `GET /user/memberships/orgs/{org}`, `GET /orgs/{org}/members/{login}`, `GET /orgs/{org}/installation`, the installation-token exchange and `GET /repos/{o}/{r}/issues/{n}`: **Issues (read)** and **Members (read)**. **Found:** the README's privacy note told people to also grant *Pull requests: read-only*. GitHub's reference for "Get an issue" lists only *Issues (read)* and says the endpoint also returns pull requests, so the extra permission was removed from the README. Webhook off, "only on this account" and "only select repositories" are in both registration guides. |
+| 8 | SSRF | **Pass** | Only `owner`, `repo` and a number reach `api.github.com`, and the path is built in code from parts the parser validated (103 parser tests, including `.` and `..`, user info, other hosts and ports); the HTTP client never follows redirects, and the one `301` the issue API can return is followed once, only to an issue path on the same API host; `html_url` must match `https://github.com/o/r/(issues|pull)/n`. The default repository goes through the same repository rules. No image or other URL is fetched (G8 is not built). |
+| 9 | XSS | **Pass** | Server allowlist sanitizer with the hostile corpus (G5), Angular's sanitizer not bypassed (`bypassSecurityTrust*` appears nowhere in `web/src`; `[innerHTML]` is used once, in `app-issue-body`), `script-src 'self'`, external links `noopener noreferrer`, avatars limited by `img-src`. Trusted Types was evaluated in G5 and stays an opt-in setting; the README now gives the staging checklist and the recommendation to switch it on in production once staging is clean. |
+| 10 | Authorisation of facilitator actions and the body endpoint | **Pass** | Facilitator checks run at call time, so a swap takes effect at once (`FacilitatorApiTests`, `GitHubStoryApiTests`); the body endpoint is for participants of that room only and the body is in no snapshot, hub message or export (G5 tests); the new route sweep guards the session check on every route. |
+| 11 | Abuse limits | **Fixed**, two limits **accepted** | Existing: 50-link cap and one-per-person facilitator limit (3 s), body cap (256 KB), the per-user fetch limit, GitHub's `retry-after` and `x-ratelimit-reset` honoured with a stop in a bulk run. **Found:** (a) the sign-in endpoints shared the general budget of 600 requests a minute, and each finished sign-in makes three GitHub calls: they now have their own `SignInRequestsPerMinute` (120, which is 60 sign-ins a minute so a team behind one office address can start a meeting together; `The_sign_in_endpoints_have_their_own_small_budget`; a first value of 30 broke the existing suite, which signs in a dozen test users in a few seconds, and would have locked out an office); (b) the fetch limit was per minute only, so one member could spend 3,600 of the organization's shared hourly GitHub requests: there is now also `GitHubFetchesPerUserPerHour` (600; `GitHubFetchLimiterTests`), and the message says which limit was reached. **Accepted:** the body endpoint has only the general per-client limit (it reads the database, never GitHub); a signed-in member may open many real-time connections (the hub has no method a client can call, every connection is an authenticated, room-bound member). |
+| 12 | Privacy | **Pass** | The stored body is deleted when GitHub answers `404`, `403` or `410` (`ClearBodyAsync`, G4 and G5 tests); the README states that any member can put any issue of an installed repository in front of a room and explains installation scope; SAML is covered in the README; retention follows crowndog's decision 9 (nothing is purged automatically). |
+| 13 | Supply chain | **Pass**, dev-only advisories **accepted** | One package was added for the whole feature (`HtmlSanitizer`, pinned in `Directory.Packages.props`); none of `DataProtection.EntityFrameworkCore`, a JWT library or `AspNet.Security.OAuth.GitHub`. On 4 December 2026 `dotnet list package --vulnerable --include-transitive` and `--deprecated` were clean for all five projects, and `npm audit --omit=dev` found 0 vulnerabilities. `npm audit` reports 7 moderate advisories, all `minimatch` inside `typescript-eslint` (the linter, which is not shipped); the offered fix is a forced downgrade, so it waits for the next `typescript-eslint` release. |
+| 14 | Secrets handling | **Pass**, scanning **fixed** | Startup refuses an empty or unresolved `@Microsoft.KeyVault(` value; the fake GitHub in tests and Playwright uses per-run generated keys and obviously fake values. **Found:** the planned secret scan of the diff was a manual habit, and `docs/plan.md` named a local clone path. `scripts/scan-secrets.sh` now checks all tracked and new files for PEM headers, GitHub and Azure credentials, local paths and personal e-mail addresses (a short allowlist covers the deliberately fake test fixtures); it found only that path, which was removed. Production also logs a warning when the test-only `GitHub:AllowCustomEndpoints` is on. |
+| 15 | Webhooks | **Not applicable** | G10 is not built, and the registration guides leave webhooks off. |
+| 16 | Logging and monitoring | **Fixed** | Revocations, installation-token failures and GitHub call outcomes were logged. **Found:** sign-in outcomes, refused non-members, facilitator changes and rate-limit hits were not. They are now (`Sign_ins_refusals_facilitator_changes_and_rate_limits_are_logged_with_a_login_and_nothing_secret`, `A_rejected_request_is_logged_by_route_and_not_by_address`): public logins and our own ids only, never a token, a code or an address. |
+
+**Left open after G7**, none of which blocks the plan:
+
+- What only real GitHub can show is still manual (section 13, plan 2.6): the membership re-check with an installation
+  token for concealed and public members, outside collaborators and SAML organizations, the production app's
+  callback, and a first real sign-in.
+- Whether the sign-in cookie survives an App Service restart (the key ring is expected under `/home`) is a check in
+  the README's Azure steps; nothing in the repository can prove it.
+- Trusted Types stays **off by default**; staging first, then production (README, Azure step 5).
+- The seven moderate `npm audit` advisories in the linter's dependencies (see item 13).
+- The two accepted limits of item 11.
+
 ---
 
 ## 10. Cost impact
@@ -1161,13 +1199,33 @@ with these differences:
   retry and order check, shorthand with history and export, the 51-link refusal, a mid-paste limit, axe in both
   themes, and a phone) and screenshots `docs/screenshots/github-g6-{light,dark}-*.png`.
 
-**G7. Security pass, docs, deployment notes**
+**G7. Security pass, docs, deployment notes - DONE**
 - Scope: walk section 9 against the code; fix findings; README (GitHub App registration steps for dev and prod,
   installation guidance, org and privacy notes, key rotation); Azure settings and Key Vault references
   documented; `docs/plan.md` updated (auth decision, hosting notes); screenshots in `docs/screenshots/`.
 - Tests: any added regression tests; full suites twice.
 
-**Optional, each needs separate approval:**
+**G7 status (done, pushed as two fast-forward commits: security fixes with tests, then docs).** The review is the table in
+section 9. Built, with these differences from the scope above:
+- *Code changes found by the review:* the hub origin check and `Security:AllowedOrigins`; `SignInRequestsPerMinute`
+  and `GitHubFetchesPerUserPerHour`; the story add and edit routes check the session before the body; security
+  events are logged; a Production warning for `GitHub:AllowCustomEndpoints`. Settings added: `Security:AllowedOrigins`
+  (empty), `Security:RateLimits:SignInRequestsPerMinute` (120), `Security:RateLimits:GitHubFetchesPerUserPerHour`
+  (600). No migration.
+- *Tests added:* `SecurityReviewTests` (8: route sweep for the session check and for the anti-forgery header, the hub
+  origin rules, the sign-in limit, the log lines) and `GitHubFetchLimiterTests` (8). The Playwright configuration
+  relaxes the two new limits like the others.
+- *Docs:* the README gained "Security review (chunk G7)" and "GitHub sign-in in Azure (chunk G7)": registering the
+  production GitHub App (one HTTPS callback URL, no `localhost`), a Key Vault with two secrets and a managed identity
+  with the *Key Vault Secrets User* role, `GitHub__ClientSecret` and `GitHub__PrivateKey` as Key Vault references (the
+  base64 of the `.pem`, written from a file), `GitHub__Organization` and `GitHub__ClientId` as plain settings, what
+  Production refuses, the checks after the first start, key and secret rotation, and the staged Trusted Types
+  recommendation. `docs/plan.md` was brought up to date (status, sign-in no longer "later", hosting addendum).
+- *Deviation:* the plan said "full suites twice"; each suite was run once in full after the last change, in
+  sequence, because the box is short on memory.
+- *Not done, by design:* the optional chunks G8, G9 and G10.
+
+**Optional, each needs separate approval (not started):**
 
 - **G8. Image proxy and CSP** (section 6.3): `StoryMedia`, `/media/{index}` endpoint, host allowlist and redirect
   validation, expiring-URL re-fetch, size and type caps, headers, removal of image placeholders. Tests: xUnit
@@ -1221,7 +1279,7 @@ with these differences:
 ## 13. What crowndog must supply and do by hand (the box cannot)
 
 The agent box has no browser, holds no real secret and must not run a tunnel, so these are manual and happen on
-your own machine and GitHub account. The plan is approved and G1 is built; the README section "GitHub sign-in (chunk G1)" has the exact steps and commands (they supersede the summary below).
+your own machine and GitHub account. The plan is approved and chunks G1 to G7 are built; the README sections "GitHub sign-in" (development) and "GitHub sign-in in Azure (chunk G7)" (production) have the exact steps and commands, and they supersede the summary below.
 
 **crowndog must supply (decisions and values):**
 
@@ -1252,9 +1310,12 @@ your own machine and GitHub account. The plan is approved and G1 is built; the R
    non-member account (a second GitHub account you control, or a teammate who is not in the org) gets the 403 page;
    and run the spike checks of section 2.6 (they are a few `curl` calls with your own token, or a captured
    response pasted without secrets).
-5. For Azure later: a second (prod) GitHub App owned by the org, a Key Vault, the client secret and the private key as
-   secrets and Key Vault references in the App Service settings, `GitHub__Organization` as a plain setting, and the
-   Azure callback URL registered on the prod app.
+5. For Azure: a second (prod) GitHub App owned by the org, a Key Vault, the client secret and the private key as
+   secrets and Key Vault references in the App Service settings, `GitHub__Organization` and `GitHub__ClientId` as plain
+   settings, and the Azure callback URL registered on the prod app. The exact clicks and commands, the checks after
+   the first start, rotation and the Trusted Types staging steps are in the README ("GitHub sign-in in Azure").
+6. **After the first real sign-in (G7 leftovers, section 9):** the real-GitHub checks of section 2.6, and that you
+   stay signed in after an App Service restart.
 
 ---
 
