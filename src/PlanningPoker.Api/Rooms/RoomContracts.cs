@@ -144,6 +144,16 @@ public sealed record ParticipantInfo(
 /// <param name="FinalEstimate">Kept after a reveal when the room agreed on a numeric card.</param>
 /// <param name="VoteCount">Cards cast on this story across every round. A story with none can be deleted.</param>
 /// <param name="RoundStartedAt">When the current round opened (UTC), for a story being voted on; otherwise null.</param>
+/// <param name="Source">Manual, or GitHubIssue for a story made from an issue or pull request link.</param>
+/// <param name="ExternalKey">For a GitHub story, <c>owner/repo#123</c>.</param>
+/// <param name="ExternalUrl">For a GitHub story, GitHub's own address of the issue (always an https://github.com/ link).</param>
+/// <param name="IssueState">For a GitHub story, Open or Closed as of the last fetch.</param>
+/// <param name="IssueKind">For a GitHub story, Issue or PullRequest.</param>
+/// <param name="HasBody">True when a description from GitHub is stored. The body itself is never in a snapshot or an event.</param>
+/// <param name="BodyVersion">Changes whenever the stored body changes, so a client knows to load it again.</param>
+/// <param name="BodyTruncated">True when the stored body was cut to fit the size cap.</param>
+/// <param name="FetchStatus">Ok, NotFound (no longer visible to the app), Gone (deleted), or Error, as of the last fetch.</param>
+/// <param name="FetchedAt">When the stored copy was last checked against GitHub.</param>
 public sealed record StoryInfo(
     Guid Id,
     string Title,
@@ -153,7 +163,17 @@ public sealed record StoryInfo(
     int CurrentRound,
     string? FinalEstimate,
     int VoteCount = 0,
-    DateTimeOffset? RoundStartedAt = null);
+    DateTimeOffset? RoundStartedAt = null,
+    StorySource Source = StorySource.Manual,
+    string? ExternalKey = null,
+    string? ExternalUrl = null,
+    IssueState? IssueState = null,
+    IssueKind? IssueKind = null,
+    bool HasBody = false,
+    int BodyVersion = 0,
+    bool BodyTruncated = false,
+    GitHubFetchStatus? FetchStatus = null,
+    DateTimeOffset? FetchedAt = null);
 
 /// <summary>How many stories each tab of the stories panel holds. Active plus Completed is All.</summary>
 public sealed record StoryCounts(int Active, int Completed, int All);
@@ -170,6 +190,10 @@ public sealed record StoryPage(
     int Offset,
     int Limit,
     StoryCounts Counts);
+
+/// <summary>Body of <c>POST /api/rooms/{code}/stories/github</c>.</summary>
+/// <param name="Link">A GitHub issue or pull request link, or <c>owner/repo#123</c>.</param>
+public sealed record AddGitHubStoryRequest(string? Link);
 
 /// <summary>Body of <c>POST /api/rooms/{code}/stories</c> and <c>PATCH /api/rooms/{code}/stories/{id}</c>.</summary>
 /// <param name="Title">Required, 1 to 200 characters after trimming.</param>

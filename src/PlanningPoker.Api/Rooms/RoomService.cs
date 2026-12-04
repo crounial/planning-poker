@@ -362,7 +362,17 @@ internal sealed class RoomService(PlanningPokerDbContext db, TimeProvider clock)
                 s.CurrentRound,
                 s.FinalEstimate,
                 counts.GetValueOrDefault(s.Id),
-                s.Status == StoryStatus.Voting ? s.RoundStartedAt : null)),
+                s.Status == StoryStatus.Voting ? s.RoundStartedAt : null,
+                s.Source,
+                s.Source == StorySource.GitHubIssue ? s.ExternalKey : null,
+                s.Source == StorySource.GitHubIssue ? s.ExternalUrl : null,
+                s.IssueState,
+                s.IssueKind,
+                s.HasBody,
+                s.BodyVersion,
+                s.BodyTruncated,
+                s.FetchStatus,
+                s.FetchedAt)),
         ];
     }
 

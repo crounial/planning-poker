@@ -29,6 +29,12 @@ internal enum GitHubOutcome
 
     /// <summary>The app is set up in a way that cannot work (for example installed on the wrong account).</summary>
     Misconfigured,
+
+    /// <summary>304: the stored copy is still current (a conditional request, free of rate limit).</summary>
+    NotModified,
+
+    /// <summary>410: the issue was deleted.</summary>
+    Gone,
 }
 
 internal sealed record GitHubResult(GitHubOutcome Outcome, int? Status = null)
@@ -58,7 +64,8 @@ internal sealed record InstallationToken(string Token, DateTimeOffset ExpiresAt)
 internal sealed partial class GitHubApiClient(
     IHttpClientFactory httpClients,
     IOptions<GitHubOptions> options,
-    ILogger<GitHubApiClient> logger)
+    ILogger<GitHubApiClient> logger,
+    TimeProvider? clock = null)
 {
     public const string HttpClientName = "github";
 

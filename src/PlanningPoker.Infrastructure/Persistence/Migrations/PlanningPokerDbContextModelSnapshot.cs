@@ -204,6 +204,12 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("BodyTruncated")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("BodyVersion")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -218,16 +224,58 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetimeoffset");
 
                     b.Property<string>("ExternalKey")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("ExternalUrl")
                         .HasMaxLength(2048)
                         .HasColumnType("nvarchar(2048)");
 
+                    b.Property<string>("FetchStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTimeOffset?>("FetchedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("FetchedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("FinalEstimate")
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<long?>("GitHubIssueId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("GitHubOwner")
+                        .HasMaxLength(39)
+                        .HasColumnType("nvarchar(39)");
+
+                    b.Property<string>("GitHubRepo")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("HasBody")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("IssueEtag")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("IssueKind")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int?>("IssueNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("IssueState")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTimeOffset?>("IssueUpdatedAt")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<Guid>("RoomId")
                         .HasColumnType("uniqueidentifier");
@@ -237,6 +285,13 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("int");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Manual");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -250,12 +305,31 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("RoomId", "GitHubIssueId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Stories_RoomId_GitHubIssueId")
+                        .HasFilter("[GitHubIssueId] IS NOT NULL");
+
                     b.HasIndex("RoomId", "SortOrder");
 
                     b.ToTable("Stories", null, t =>
                         {
                             t.HasCheckConstraint("CK_Stories_CurrentRound", "[CurrentRound] >= 1");
                         });
+                });
+
+            modelBuilder.Entity("PlanningPoker.Domain.Rooms.StoryBody", b =>
+                {
+                    b.Property<Guid>("StoryId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Html")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("StoryId");
+
+                    b.ToTable("StoryBodies", (string)null);
                 });
 
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Vote", b =>
@@ -406,6 +480,17 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
                     b.Navigation("Room");
                 });
 
+            modelBuilder.Entity("PlanningPoker.Domain.Rooms.StoryBody", b =>
+                {
+                    b.HasOne("PlanningPoker.Domain.Rooms.Story", "Story")
+                        .WithOne("Body")
+                        .HasForeignKey("PlanningPoker.Domain.Rooms.StoryBody", "StoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Story");
+                });
+
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Vote", b =>
                 {
                     b.HasOne("PlanningPoker.Domain.Rooms.Participant", "Participant")
@@ -439,6 +524,8 @@ namespace PlanningPoker.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PlanningPoker.Domain.Rooms.Story", b =>
                 {
+                    b.Navigation("Body");
+
                     b.Navigation("Votes");
                 });
 #pragma warning restore 612, 618

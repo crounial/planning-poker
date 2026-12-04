@@ -65,4 +65,10 @@ internal sealed class RateLimitSettings
 
     /// <summary>Length of the passphrase window, in minutes. A lockout ends when the window does.</summary>
     public int PassphraseWindowMinutes { get; set; } = 15;
+
+    /// <summary>
+    /// GitHub issue fetches (adding a story from a link, Refresh, and the automatic refresh on select) one person may
+    /// trigger per minute. They share the installation's rate limit with everybody else in the organization.
+    /// </summary>
+    public int GitHubFetchesPerUserPerMinute { get; set; } = 30;
 }

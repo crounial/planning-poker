@@ -54,7 +54,7 @@ internal sealed record FakeRequest(string Method, string Path, string? Authoriza
 /// secret here is an obviously fake value. It verifies what the real service would: the client secret, PKCE, the
 /// JWT's signature and claims, and installation token expiry.
 /// </summary>
-internal sealed class FakeGitHub : HttpMessageHandler, IDisposable
+internal sealed partial class FakeGitHub : HttpMessageHandler, IDisposable
 {
     public const string Organization = "fake-org";
     public const string ClientId = "fake-client-id";
@@ -216,6 +216,11 @@ internal sealed class FakeGitHub : HttpMessageHandler, IDisposable
         if (method == "POST" && segments is ["app", "installations", var id, "access_tokens"])
         {
             return await CreateInstallationTokenAsync(bearer, id, cancellationToken);
+        }
+
+        if (method == "GET" && segments is ["repos", var issueOwner, var issueRepo, "issues", var issueNumber])
+        {
+            return IssueResponse(request, bearer, issueOwner, issueRepo, issueNumber);
         }
 
         if (method == "GET" && segments is ["orgs", var memberOrg, "members", var login])

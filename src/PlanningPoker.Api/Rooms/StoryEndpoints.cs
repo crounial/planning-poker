@@ -1,11 +1,12 @@
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.SignalR;
 using PlanningPoker.Api.Realtime;
+using PlanningPoker.Api.Rooms.GitHub;
 using PlanningPoker.Domain.Rooms;
 
 namespace PlanningPoker.Api.Rooms;
 
-internal static class StoryEndpoints
+internal static partial class StoryEndpoints
 {
     private const int DefaultPageSize = 50;
     private const int MaxPageSize = 100;
@@ -59,6 +60,8 @@ internal static class StoryEndpoints
             .WithDescription(
                 "Refused while the current story has votes that have not been revealed. "
                 + "A pending or skipped story starts voting; a revealed story is shown again and keeps its estimate.");
+
+        MapGitHubStoryEndpoints(group);
 
         group.MapPost("/{storyId:guid}/skip", SkipStoryAsync)
             .WithName("SkipStory")
@@ -199,14 +202,33 @@ internal static class StoryEndpoints
         Guid storyId,
         RoomService rooms,
         StoryService stories,
+        GitHubStoryService gitHubStories,
         IHubContext<RoomHub, IRoomClient> hub,
         HttpContext http,
         CancellationToken cancellationToken)
     {
-        return await ExecuteAsync(
-            code, rooms, http,
-            (room, participant) => stories.SelectAsync(room, participant, storyId, cancellationToken),
-            hub, cancellationToken);
+        ProblemHttpResult? problem = null;
+        var access = await RoomAccess.TryAuthenticateAsync(code, rooms, http, p => problem = p, cancellationToken);
+        if (access is not var (room, participant))
+        {
+            return problem!;
+        }
+
+        var result = await CompleteAsync(room, stories.SelectAsync(room, participant, storyId, cancellationToken), hub);
+        if (result.Result is not Ok<StoriesChangedEvent>)
+        {
+            return result;
+        }
+
+        // A story from GitHub whose stored copy is old is checked again now, quietly: the room is told only if it changed.
+        var refreshed = await gitHubStories.RefreshIfStaleAsync(room, participant, storyId, cancellationToken);
+        if (refreshed?.Change is not { } change)
+        {
+            return result;
+        }
+
+        await hub.Clients.Group(RoomGroups.Name(room.Id)).StoriesChanged(change);
+        return TypedResults.Ok(change);
     }
 
     private static async Task<Results<Ok<StoriesChangedEvent>, ValidationProblem, ProblemHttpResult>> SkipStoryAsync(

@@ -4,6 +4,7 @@ using PlanningPoker.Api.Auth;
 using PlanningPoker.Api.Hosting;
 using PlanningPoker.Api.Realtime;
 using PlanningPoker.Api.Rooms;
+using PlanningPoker.Api.Rooms.GitHub;
 using PlanningPoker.Api.Voting;
 using PlanningPoker.Infrastructure;
 
@@ -16,6 +17,9 @@ builder.Services.AddScoped<FacilitatorService>();
 builder.Services.AddSingleton<FacilitatorChangeLimiter>();
 builder.Services.AddScoped<VoteService>();
 builder.Services.AddScoped<StoryService>();
+builder.Services.AddScoped<GitHubStoryService>();
+builder.Services.AddSingleton<GitHubIssueReader>();
+builder.Services.AddSingleton<GitHubFetchLimiter>();
 builder.Services.AddScoped<TimerService>();
 builder.Services.AddScoped<HistoryService>();
 builder.Services.AddHostedService<TimerExpiryWorker>();

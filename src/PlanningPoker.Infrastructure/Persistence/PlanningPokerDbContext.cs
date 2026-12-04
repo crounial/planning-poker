@@ -15,6 +15,8 @@ public class PlanningPokerDbContext(DbContextOptions<PlanningPokerDbContext> opt
 
     public DbSet<Story> Stories => Set<Story>();
 
+    public DbSet<StoryBody> StoryBodies => Set<StoryBody>();
+
     public DbSet<Vote> Votes => Set<Vote>();
 
     public DbSet<User> Users => Set<User>();
