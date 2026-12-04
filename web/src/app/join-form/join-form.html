@@ -1,0 +1,89 @@
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate aria-labelledby="join-heading">
+  <h2 id="join-heading">
+    @if (fixedCode(); as code) {
+      Join room <span class="code">{{ code }}</span>
+    } @else {
+      Join a room
+    }
+  </h2>
+  @if (fixedCode() === null) {
+    <p class="hint">Got a code from your facilitator? Enter it with the name you want to use.</p>
+  }
+
+  @if (fixedCode() === null) {
+    <div class="field">
+      <label for="join-code">Room code</label>
+      <input
+        id="join-code"
+        type="text"
+        formControlName="code"
+        maxlength="12"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        class="code-input"
+        [attr.aria-invalid]="invalid('code')"
+        aria-describedby="join-code-error"
+      />
+      @if (invalid('code')) {
+        <p class="field-error" id="join-code-error">
+          Codes have 6 letters or digits (no 0, 1, I, L or O).
+        </p>
+      }
+    </div>
+  }
+
+  <div class="field">
+    <label for="join-display-name">Your name</label>
+    <input
+      id="join-display-name"
+      type="text"
+      formControlName="displayName"
+      maxlength="50"
+      autocomplete="nickname"
+      [attr.aria-invalid]="invalid('displayName')"
+      aria-describedby="join-display-name-error"
+    />
+    @if (invalid('displayName')) {
+      <p class="field-error" id="join-display-name-error">
+        Enter the name others will see (up to 50 characters).
+      </p>
+    }
+  </div>
+
+  <fieldset class="field">
+    <legend>Join as</legend>
+    <label class="choice">
+      <input type="radio" formControlName="role" value="Voter" /> Voter
+    </label>
+    <label class="choice">
+      <input type="radio" formControlName="role" value="Observer" /> Observer
+    </label>
+  </fieldset>
+
+  <div class="field">
+    <label for="join-passphrase"
+      >Passphrase <span class="optional">(if the room has one)</span></label
+    >
+    <input
+      id="join-passphrase"
+      type="password"
+      formControlName="passphrase"
+      maxlength="100"
+      autocomplete="off"
+    />
+  </div>
+
+  @if (error(); as problem) {
+    <div class="alert" role="alert">
+      <strong>{{ problem.title }}</strong>
+      @for (line of problem.lines; track line) {
+        <p>{{ line }}</p>
+      }
+    </div>
+  }
+
+  <button type="submit" class="primary" [disabled]="submitting()">
+    {{ submitting() ? 'Joining…' : 'Join room' }}
+  </button>
+</form>

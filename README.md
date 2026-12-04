@@ -2,9 +2,9 @@
 
 Planning poker web app for Agile teams: Angular front end, .NET API, database-backed results.
 
-**Status:** chunk 3 of 12 (rooms API: create and join). The REST API can create a room, join it by code, and
-return a room snapshot; there is no UI yet (that is chunk 4). The design, data model, hosting estimates, and the chunk list are in
-[`docs/plan.md`](docs/plan.md).
+**Status:** chunk 4 of 12 (Angular create and join screens). You can create a room, join one by code, and see
+a read-only view of it in the browser; there is no live updating or voting yet (those come in later chunks).
+The design, data model, hosting estimates, and the chunk list are in [`docs/plan.md`](docs/plan.md).
 
 ## Stack
 
@@ -66,6 +66,20 @@ dotnet run --project src/PlanningPoker.Api --launch-profile http
 cd web
 npm start
 ```
+
+Open <http://localhost:4200>. The dev server forwards `/api` to the API on `localhost:5080`
+(`web/proxy.conf.json`), so the browser sees one origin and the HTTP-only session cookie works. The API needs the
+database from [Database](#database) running and migrated.
+
+What the UI does today:
+
+- **Landing page (`/`):** start a room (name, your name, card deck, optional passphrase) or join one with a code
+  and a display name (Voter or Observer).
+- **Room page (`/r/<code>`):** a read-only view loaded from `GET /api/rooms/{code}`: room, participants, custom
+  deck, and stories. Opening the link without being a participant shows the join form. Refresh to see changes;
+  live updates arrive with SignalR in a later chunk.
+- **Access token:** shown once on the room page after you create or join, so you can save it. It is kept in memory
+  only and is never written to `localStorage` or `sessionStorage`; the cookie does the work in the same browser.
 
 For the HTTPS profile (`https://localhost:7080`), trust the ASP.NET Core dev certificate once with
 `dotnet dev-certs https --trust`, then pass `--launch-profile https`.
@@ -236,7 +250,13 @@ src/PlanningPoker.Infrastructure    EF Core DbContext, configurations, migration
 tests/PlanningPoker.Domain.Tests    xUnit v3 unit tests
 tests/PlanningPoker.Api.Tests       xUnit v3: WebApplicationFactory and Testcontainers SQL Server tests
 .config/dotnet-tools.json           pins the dotnet-ef tool
-web/                                Angular 22 app
+web/                                Angular 22 app (zoneless, standalone components, signals)
+web/proxy.conf.json                 dev proxy: /api -> http://localhost:5080
+web/src/app/landing                 landing page: create or join
+web/src/app/create-room-form        create-room form
+web/src/app/join-form               join form (typed code, or the code from the room URL)
+web/src/app/room                    read-only room page (/r/<code>)
+web/src/app/rooms                   API client, models, error mapping, in-memory session store
 ```
 
 ## Continuous integration

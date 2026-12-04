@@ -1,0 +1,12 @@
+<section class="intro">
+  <h1>Estimate together, without the noise</h1>
+  <p>
+    Planning poker for your team. Start a room and share its code, or join one with a code you were
+    given. No account needed.
+  </p>
+</section>
+
+<div class="cards">
+  <section class="card"><app-create-room-form /></section>
+  <section class="card"><app-join-form (joined)="onJoined($event)" /></section>
+</div>

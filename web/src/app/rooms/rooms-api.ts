@@ -1,0 +1,37 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable, catchError, throwError } from 'rxjs';
+import { toApiError } from './api-error';
+import { CreateRoomRequest, JoinRoomRequest, ParticipantSession, RoomSnapshot } from './models';
+
+/**
+ * Client for the rooms API. Requests are same-origin (`/api/...`): the dev server proxies them to the
+ * API, so the API's HTTP-only participant cookie is sent automatically. Errors are mapped to `ApiError`.
+ */
+@Injectable({ providedIn: 'root' })
+export class RoomsApi {
+  private readonly http = inject(HttpClient);
+
+  createRoom(request: CreateRoomRequest): Observable<ParticipantSession> {
+    return this.http
+      .post<ParticipantSession>('/api/rooms', request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  joinRoom(code: string, request: JoinRoomRequest): Observable<ParticipantSession> {
+    return this.http
+      .post<ParticipantSession>(`/api/rooms/${encodeURIComponent(code)}/join`, request)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+
+  getRoom(code: string): Observable<RoomSnapshot> {
+    return this.http
+      .get<RoomSnapshot>(`/api/rooms/${encodeURIComponent(code)}`)
+      .pipe(catchError((error: unknown) => throwError(() => toApiError(error))));
+  }
+}
+
+/** Codes are shown upper-case without look-alike characters; accept any case and stray spaces. */
+export function normalizeCode(input: string): string {
+  return input.trim().toUpperCase();
+}

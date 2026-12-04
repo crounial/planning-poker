@@ -1,0 +1,96 @@
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate aria-labelledby="create-heading">
+  <h2 id="create-heading">Start a room</h2>
+  <p class="hint">You will be the facilitator. Share the code with your team.</p>
+
+  <div class="field">
+    <label for="create-name">Room name</label>
+    <input
+      id="create-name"
+      type="text"
+      formControlName="name"
+      maxlength="100"
+      autocomplete="off"
+      [attr.aria-invalid]="invalid('name')"
+      aria-describedby="create-name-error"
+    />
+    @if (invalid('name')) {
+      <p class="field-error" id="create-name-error">Enter a room name (up to 100 characters).</p>
+    }
+  </div>
+
+  <div class="field">
+    <label for="create-display-name">Your name</label>
+    <input
+      id="create-display-name"
+      type="text"
+      formControlName="displayName"
+      maxlength="50"
+      autocomplete="nickname"
+      [attr.aria-invalid]="invalid('displayName')"
+      aria-describedby="create-display-name-error"
+    />
+    @if (invalid('displayName')) {
+      <p class="field-error" id="create-display-name-error">
+        Enter the name others will see (up to 50 characters).
+      </p>
+    }
+  </div>
+
+  <div class="field">
+    <label for="create-deck">Card deck</label>
+    <select id="create-deck" formControlName="deckKind">
+      <option value="Fibonacci">Fibonacci</option>
+      <option value="TShirt">T-shirt sizes</option>
+      <option value="Custom">Custom</option>
+    </select>
+  </div>
+
+  @if (deckKind() === 'Custom') {
+    <div class="field">
+      <label for="create-custom-deck">Cards</label>
+      <input
+        id="create-custom-deck"
+        type="text"
+        formControlName="customDeck"
+        autocomplete="off"
+        placeholder="S, M, L, XL, ?"
+        [attr.aria-invalid]="customDeckAttempted() && customDeckMessage() !== null"
+        aria-describedby="create-custom-deck-error"
+      />
+      @if (customDeckAttempted() && customDeckMessage(); as message) {
+        <p class="field-error" id="create-custom-deck-error">{{ message }}</p>
+      }
+    </div>
+  }
+
+  <div class="field">
+    <label for="create-passphrase">Passphrase <span class="optional">(optional)</span></label>
+    <input
+      id="create-passphrase"
+      type="password"
+      formControlName="passphrase"
+      maxlength="100"
+      autocomplete="new-password"
+      [attr.aria-invalid]="invalid('passphrase')"
+      aria-describedby="create-passphrase-error"
+    />
+    @if (invalid('passphrase')) {
+      <p class="field-error" id="create-passphrase-error">
+        A passphrase needs at least 4 characters, or leave it empty.
+      </p>
+    }
+  </div>
+
+  @if (error(); as problem) {
+    <div class="alert" role="alert">
+      <strong>{{ problem.title }}</strong>
+      @for (line of problem.lines; track line) {
+        <p>{{ line }}</p>
+      }
+    </div>
+  }
+
+  <button type="submit" class="primary" [disabled]="submitting()">
+    {{ submitting() ? 'Creating…' : 'Create room' }}
+  </button>
+</form>

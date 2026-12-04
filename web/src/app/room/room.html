@@ -1,0 +1,139 @@
+@let current = state();
+
+@if (current === undefined) {
+  <p role="status" class="status">Loading room…</p>
+} @else {
+  @switch (current.kind) {
+    @case ('ready') {
+      @let snapshot = current.snapshot;
+      <article class="room">
+        <header class="room-header">
+          <div>
+            <h1>{{ snapshot.room.name }}</h1>
+            <p class="meta">
+              <span class="badge" [class.badge-closed]="snapshot.room.status === 'Closed'">{{
+                snapshot.room.status
+              }}</span>
+              <span>Deck: {{ deckLabel(snapshot) }}</span>
+              @if (snapshot.room.hasPassphrase) {
+                <span>Passphrase required to join</span>
+              }
+            </p>
+          </div>
+          <div class="invite">
+            <span class="invite-label">Room code</span>
+            <strong class="code code-large">{{ snapshot.room.code }}</strong>
+            <button
+              type="button"
+              class="secondary"
+              (click)="copy(inviteLink(snapshot.room.code), 'Invite link copied.')"
+            >
+              Copy invite link
+            </button>
+          </div>
+        </header>
+
+        @if (feedback(); as message) {
+          <p role="status" class="status">{{ message }}</p>
+        }
+
+        @if (issued(); as session) {
+          <section class="token-panel" aria-labelledby="token-heading">
+            <h2 id="token-heading">Save your access token</h2>
+            <p>
+              This token lets you get back into this room from another browser or device. It is
+              shown only now and cannot be recovered later.
+            </p>
+            <label for="access-token" class="visually-hidden">Access token</label>
+            <input id="access-token" type="text" readonly [value]="session.token" />
+            <div class="actions">
+              <button
+                type="button"
+                class="secondary"
+                (click)="copy(session.token, 'Token copied.')"
+              >
+                Copy token
+              </button>
+              <button type="button" class="secondary" (click)="dismissToken()">Dismiss</button>
+            </div>
+          </section>
+        }
+
+        <p class="you">
+          You are <strong>{{ snapshot.you.displayName }}</strong> ({{ snapshot.you.role }}).
+        </p>
+
+        <section aria-labelledby="participants-heading">
+          <h2 id="participants-heading">Participants ({{ snapshot.participants.length }})</h2>
+          <ul class="participants">
+            @for (person of snapshot.participants; track person.id) {
+              <li>
+                <span>{{ person.displayName }}</span>
+                @if (person.id === snapshot.you.participantId) {
+                  <span class="you-tag">you</span>
+                }
+                <span class="role">{{ person.role }}</span>
+              </li>
+            }
+          </ul>
+        </section>
+
+        @if (snapshot.room.deckKind === 'Custom' && snapshot.room.customDeck) {
+          <section aria-labelledby="deck-heading">
+            <h2 id="deck-heading">Cards</h2>
+            <ul class="chips">
+              @for (card of snapshot.room.customDeck; track card) {
+                <li>{{ card }}</li>
+              }
+            </ul>
+          </section>
+        }
+
+        <section aria-labelledby="stories-heading">
+          <h2 id="stories-heading">Stories</h2>
+          @if (snapshot.stories.length === 0) {
+            <p class="hint">No stories yet.</p>
+          } @else {
+            <ol class="stories">
+              @for (story of snapshot.stories; track story.id) {
+                <li>
+                  <span>{{ story.title }}</span>
+                  <span class="role">{{ story.status }}</span>
+                </li>
+              }
+            </ol>
+          }
+        </section>
+
+        <p class="hint read-only-note">
+          This page shows the room as it is right now. Live updates and voting come in later
+          versions.
+        </p>
+      </article>
+    }
+    @case ('needs-join') {
+      <section class="card narrow">
+        <app-join-form [fixedCode]="normalizedCode()" (joined)="onJoined()" />
+      </section>
+    }
+    @case ('not-found') {
+      <section class="card narrow" role="alert">
+        <h1>Room not found</h1>
+        <p>
+          No room has the code <span class="code">{{ normalizedCode() }}</span>. Check the code with
+          your facilitator.
+        </p>
+        <a routerLink="/" class="button-link">Back to start</a>
+      </section>
+    }
+    @case ('failed') {
+      <section class="card narrow" role="alert">
+        <h1>{{ current.error.title }}</h1>
+        @for (line of current.error.lines; track line) {
+          <p>{{ line }}</p>
+        }
+        <button type="button" class="secondary" (click)="reload()">Try again</button>
+      </section>
+    }
+  }
+}
